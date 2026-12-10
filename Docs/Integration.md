@@ -6,7 +6,13 @@
 
 从 **Tools → Silk and Shade → Fabric Preview** 打开独立预览。这个窗口用 [TearProfile](../Assets/Scripts/Stockings/TearProfile.cs) 生成破口的上、下端点及每一行的左右边界，与运行时共用轮廓算法。它显示的是已经撕开后的形状，力度调到 0 仍有最小开口。演示中是否触发撕裂由交互逻辑另外判断。
 
-通过 **Tools → Stockings → Create wardrobe presets** 生成 [HosieryCollection](../Assets/Scripts/Stockings/HosieryCollection.cs)。在 Project 窗口中打开 `Assets/Resources/Stockings/Wardrobe.asset`，可查看染色、光泽、粗糙度、弹性和破口大小。要长期保留自定义样式，请同时调整 [WardrobeBake.cs](../Assets/Editor/WardrobeBake.cs) 中的生成逻辑，或在重新生成前备份自己的预设。未提供的 `Look0.png` 到 `Look16.png` 只影响角色缩略图。
+预览对比中，力度为 0.72，拉力方向为 25°，只改变随机种子。网格间隔为 10 mm。
+
+| Seed 42 | Seed 43 |
+| :---: | :---: |
+| <img src="Fabric-42.png" width="290" alt="种子 42 的织物破口，上端向右偏移"> | <img src="Fabric-43.png" width="290" alt="种子 43 的织物破口，右侧开口较宽"> |
+
+通过 **Tools → Stockings → Create wardrobe presets** 生成 17 款预设，其中 6 款为过膝款。[预设定义](../Assets/Scripts/Stockings/HosieryCollection.cs)中列出了各项参数。在 Project 窗口中打开 `Assets/Resources/Stockings/Wardrobe.asset`，可查看染色、光泽、粗糙度、弹性和破口大小。要长期保留自定义样式，请同时调整 [WardrobeBake.cs](../Assets/Editor/WardrobeBake.cs) 中的生成逻辑，或在重新生成前备份自己的预设。未提供的 `Look0.png` 到 `Look16.png` 只影响角色缩略图。
 
 ## 接入网格和输入
 
@@ -19,8 +25,19 @@
 ## 渲染和构建差异
 
 - 公开版通过 Package Manager 使用标准 URP 12.1.6。在自己的场景中创建并指定 URP 管线和 Renderer，按需要添加 [角色 Renderer Feature](../Assets/Scripts/Render/miHoYoFeature.cs)。若使用旧版光照面板，请为 `UIEvents.outlineRenderer` 赋值，并确保目标 Feature 名为 `Outline`。
-- [CharacterLight](../Assets/Scripts/Render/CharacterLight.cs) 使用标准 Bloom，将曝光系数折算到强度中。在线演示使用定制的后处理，画面可能有所差异。
+- [CharacterLight](../Assets/Scripts/Render/CharacterLight.cs) 使用标准 Bloom，将曝光系数折算到强度中。在线演示使用定制的后处理，画面可能有所差异。使用标准 URP 时请保持默认设置，只有同时提供独立 Bloom 曝光参数和渲染器列表的定制管线才需要定义 `LCL_CUSTOM_URP`。
 - [WebGL 桥接](../Assets/Plugins/LcLLoading.jslib) 与 [加载代码](../Tools/pages-runtime.js) 可供集成参考。完整站点模板和部署配置未打包。网页构建入口依赖自己的 `Assets/Scenes/Main.unity`，复用时请同步修改场景路径。
 - `Tools/ambience/` 为可选离线音频脚本，部分需要自备录音。Python 工具不会在 Unity 导入时运行。
+
+## 从哪里读代码
+
+| 想了解的效果 | 入口 |
+| --- | --- |
+| 身体与面部的分区光照、边缘光和描边 | [ToonBody.shader](../Assets/Shaders/ToonBody.shader) · [ToonFace.shader](../Assets/Shaders/ToonFace.shader) |
+| 拖动边缘时，如何让纹理和破口随布料滑动 | [StockingHemDrag.cs](../Assets/Scripts/Stockings/StockingHemDrag.cs) · [HosieryCollection.cs](../Assets/Scripts/Stockings/HosieryCollection.cs) · [Stocking.hlsl](../Assets/Shaders/Libs/Stocking.hlsl) |
+| 如何根据力度和方向生成破口，让断纱贴合边界 | [TearProfile.cs](../Assets/Scripts/Stockings/TearProfile.cs) · [StockingDamage.cs](../Assets/Scripts/Stockings/StockingDamage.cs) · [TornYarn.cs](../Assets/Scripts/Stockings/TornYarn.cs) |
+| 局部网格如何拾取、拉伸和恢复 | [StockingSurface.cs](../Assets/Scripts/Stockings/StockingSurface.cs) · [StockingPatch.cs](../Assets/Scripts/Stockings/StockingPatch.cs) |
+| 飘带与裙摆如何跟随骨骼运动 | [RibbonSimulation.cs](../Assets/Scripts/Stockings/RibbonSimulation.cs) · [SkirtSimulation.cs](../Assets/Scripts/Stockings/SkirtSimulation.cs) |
+| 如何生成织纹、预设和交互数据 | [WardrobeBake.cs](../Assets/Editor/WardrobeBake.cs) · [StockingBake.cs](../Assets/Editor/StockingBake.cs) |
 
 [返回项目首页](../README.md)
