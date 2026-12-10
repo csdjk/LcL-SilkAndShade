@@ -1,0 +1,285 @@
+using System;
+using UnityEngine;
+
+public sealed class StockingInteraction : IDisposable
+{
+    readonly Camera camera;
+    readonly StockingSurface surface;
+    readonly StockingDamage damage = new StockingDamage();
+    readonly StockingPatch patch;
+    readonly PinchGlove glove;
+    readonly TornYarn yarn;
+    readonly StockingHemDrag hem;
+    internal readonly FabricAudio audio;
+    readonly WardrobePanel panel;
+    public readonly Wardrobe wardrobe;
+    public readonly CharacterDrag body;
+    Vector2 origin, last, direction;
+    Plane dragPlane;
+    Vector3 start, stockingDrag;
+    float nextHover, hemPointerSpeed;
+    Vector4 hemGrip;
+    bool hovering, suppressGlove;
+
+    internal void CaptureScreenshot() => panel.Capture();
+    internal void ToggleInterface() => panel.ToggleVisibility();
+
+    internal void SuppressGlove(bool value)
+    {
+        suppressGlove = value;
+        if (value) glove.Hide();
+    }
+    public void UnlockAudio() => audio.Unlock();
+    public int Count => damage.Count;
+    public bool Held => hem.Held || patch.Held || body.Held;
+
+    public StockingInteraction(Camera camera, Transform actor, CharacterDrag character = null)
+    {
+        this.camera = camera;
+        surface = new StockingSurface(actor);
+        patch = new StockingPatch(surface, damage);
+        glove = new PinchGlove();
+        yarn = new TornYarn(surface, damage);
+        audio = new FabricAudio(camera);
+        wardrobe = new Wardrobe(damage, patch);
+        hem = new StockingHemDrag(camera, patch, wardrobe, yarn);
+        body = character ?? new CharacterDrag(actor);
+        panel = new WardrobePanel(camera, this, actor.Find("Lining").GetComponent<SkinnedMeshRenderer>());
+    }
+
+    internal void ToggleTPose()
+    {
+        Cancel();
+        body.ToggleTPose();
+    }
+
+    public void SelectStyle(int index)
+    {
+        Cancel();
+        wardrobe.Select(index);
+        yarn.SetHemCoverage(wardrobe.Current.Top, wardrobe.HemOffsets);
+        yarn.Update(0, patch);
+        panel.Refresh();
+    }
+
+    public void ReleaseAll() => body.skirt.Clear();
+    public void ReleasePin(int index)
+    {
+        if (index < body.skirt.Count)
+            body.skirt.Unpin(body.skirt.PinId(index));
+    }
+
+    public bool CanGrab(StockingSurface.Hit hit)
+    {
+        return hit.hem || hit.cloth || (!body.ShowingTPose && CharacterDrag.CanGrab(hit.region));
+    }
+
+    public void Pin()
+    {
+        if (body.Pin())
+        {
+            audio.End(false,true);
+        }
+    }
+
+    public StockingSurface.Hit Pick(Vector2 pixel) => surface.Pick(camera.ScreenPointToRay(pixel), damage, wardrobe.HemOffsets, hemGrip);
+
+    void SyncHem()
+    {
+        hemGrip = hem.LocalOffset == 0 && hem.Tension == 0 ? Vector4.zero :
+            new Vector4(hem.GripU, hem.Bind.w, hem.LocalOffset, hem.Tension);
+        patch.SetHemState(wardrobe.HemOffsets, hemGrip);
+        yarn.SetHemGrip(hemGrip);
+    }
+    Vector3 PlanePoint(Vector2 pixel)
+    {
+        var ray = camera.ScreenPointToRay(pixel);
+        return dragPlane.Raycast(ray, out float d) ? ray.GetPoint(d) : start;
+    }
+
+    public void Begin(StockingSurface.Hit hit, Vector2 pixel)
+    {
+        if (!CanGrab(hit))
+            return;
+
+        bool stocking = hit.hem || hit.cloth;
+        glove.FaceContact(camera,pixel,stocking ? patch.ScreenSeparation(camera,hit) : 0,true);
+        glove.Begin(pixel);
+        origin = last = pixel;
+        direction = Vector2.zero;
+        hovering = false;
+        dragPlane = new Plane(camera.transform.forward, hit.world);
+        start = PlanePoint(pixel);
+        if (hit.hem)
+        {
+            patch.Stop();
+            hemPointerSpeed = 0;
+            hem.Begin(hit, pixel);
+        }
+        else if (hit.cloth)
+        {
+            stockingDrag = Vector3.zero;
+            patch.Begin(hit);
+        }
+        else
+        {
+            patch.Stop();
+            body.Begin(hit);
+        }
+
+        audio.Begin(stocking);
+    }
+
+    public void Drag(Vector2 pixel, bool pressed)
+    {
+        if (!Held) return;
+        if (hem.Held && hem.Drag(pressed ? pixel : hem.ReleasePixel(last)))
+        {
+            SyncHem();
+            stockingDrag = Vector3.zero;
+            patch.Begin(hem.Grip);
+        }
+        if (!pressed)
+        {
+            if (hem.Held)
+            {
+                hem.Release(false);
+                SyncHem();
+                body.stockingLegs.Release(false);
+            }
+            else if (body.Held) body.Release();
+            else
+            {
+                patch.Release();
+                body.stockingLegs.Release(false);
+            }
+            audio.End(false);
+            return;
+        }
+
+        direction = pixel-origin;
+        float dt = Mathf.Max(Time.unscaledDeltaTime,.001f);
+        float speed = (pixel-last).magnitude/(dt*camera.pixelHeight);
+        last = pixel;
+        Vector3 delta = PlanePoint(pixel)-start;
+        if (body.Held) body.Drag(delta);
+        else if (patch.Held) stockingDrag = delta;
+        if (hem.Held) hemPointerSpeed = speed;
+        else audio.Drag(speed, patch.Held ? patch.Tension : 0, dt);
+    }
+
+    public void Update(Vector2 pixel, bool allowHover)
+    {
+        // Match the fixed-step solver budget during slow frames and offline capture.
+        float frameTime = Time.captureDeltaTime > 0 ? Time.captureDeltaTime : Time.unscaledDeltaTime;
+        float dt = Mathf.Min(.05f, frameTime);
+        hem.Tick(Mathf.Min(.2f, frameTime));
+        SyncHem();
+        if (hem.Held)
+            audio.Drag(Mathf.Max(.20f * hemPointerSpeed, hem.SlipSpeed), hem.Tension, dt);
+        bool bracing = patch.Held && !body.ShowingTPose;
+        Vector3 baseContact = Vector3.zero;
+        if (bracing)
+        {
+            baseContact = patch.SkinContact;
+            body.stockingLegs.Pull(patch.BindPoint, stockingDrag, patch.RelativeTension(stockingDrag.magnitude));
+        }
+        else if (hem.Held && !body.ShowingTPose)
+            body.stockingLegs.Pull(hem.Bind, hem.LegTravel, .62f * hem.Tension);
+        body.Tick(dt, frameTime);
+        if (patch.Active)
+        {
+            patch.Follow(body.ShowingTPose);
+            if (patch.Held)
+            {
+                // The glove already displaced this part of the leg. Only the
+                // remaining screen-plane travel stretches the fabric itself.
+                Vector3 motion = bracing ? Vector3.ProjectOnPlane(patch.Anchor - baseContact, dragPlane.normal) : Vector3.zero;
+                if (patch.Pull(stockingDrag - motion, frameTime))
+                {
+                    body.stockingLegs.Release(true);
+                    audio.End(true);
+                    nextHover = Time.unscaledTime + .24f;
+                }
+            }
+            patch.Tick(dt);
+        }
+        else
+        {
+            if (surface.body.HasPressure) patch.ApplyBody();
+            if (!body.Held && !hem.Held)
+            {
+                patch.PrepareIdle();
+                yarn.PrepareIdle();
+            }
+        }
+
+        audio.Tick(dt,Held);
+        yarn.SetHemCoverage(wardrobe.Current.Top, wardrobe.HemOffsets);
+        yarn.Update(dt, patch);
+        if (suppressGlove || !allowHover || patch.Active || body.Held || hem.Held)
+            hovering = false;
+        else if (Time.unscaledTime >= nextHover)
+        {
+            var hit=Pick(pixel);
+            hovering=CanGrab(hit);
+            if (hovering) glove.FaceContact(camera,pixel,(hit.hem || hit.cloth) ? patch.ScreenSeparation(camera,hit) : 0,false);
+            nextHover = Time.unscaledTime + .055f;
+        }
+
+        panel.Tick();
+        bool gripping = hem.Held || body.Held || patch.Pinched;
+        bool show = !suppressGlove && (gripping || hovering);
+        Vector3 pin = hem.Held ? (Vector3)hem.HandPixel : body.Held ? camera.WorldToScreenPoint(body.Contact) :
+            patch.Pinched ? camera.WorldToScreenPoint(patch.Pin) : (Vector3)pixel;
+        glove.Show(camera, pin, show, gripping, direction, dt);
+        bool systemPointer = !show && !glove.CoversPointer(pixel);
+        if (Cursor.visible != systemPointer)
+            Cursor.visible = systemPointer;
+    }
+
+    public void Cancel()
+    {
+        hem.Release(true);
+        SyncHem();
+        body.BeforeAnimation();
+        body.stockingLegs.Clear();
+        body.Release();
+        patch.Stop();
+        glove.Hide();
+        audio.Cancel();
+        hovering = false;
+        Cursor.visible = true;
+    }
+
+    public void Undo()
+    {
+        Cancel();
+        damage.Undo();
+        yarn.Update(0, patch);
+        patch.Sync();
+        panel.Tick();
+    }
+
+    public void Repair()
+    {
+        Cancel();
+        damage.Repair();
+        yarn.Update(0, patch);
+        patch.Sync();
+        panel.Tick();
+    }
+
+    public void Dispose()
+    {
+        hem.Release(true);
+        Cursor.visible = true;
+        yarn.Dispose();
+        patch.Dispose();
+        damage.Dispose();
+        glove.Dispose();
+        body.BeforeAnimation();
+        panel.Dispose();
+        audio.Dispose();
+    }
+}
