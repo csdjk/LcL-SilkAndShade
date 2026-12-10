@@ -50,7 +50,13 @@ public class CharacterLight : MonoBehaviour
         set
         {
             mhyBloomThreshold = value;
-            if (Bloom) Bloom.threshold.value = Mathf.LinearToGammaSpace(value);
+            var bloom = Bloom;
+            if (!bloom) return;
+#if LCL_CUSTOM_URP
+            bloom.threshold.value = value;
+#else
+            bloom.threshold.value = Mathf.LinearToGammaSpace(value);
+#endif
         }
     }
 
@@ -74,10 +80,17 @@ public class CharacterLight : MonoBehaviour
         }
     }
 
-    // Stock URP has no separate prefilter exposure control.
     void ApplyBloomIntensity()
     {
-        if (Bloom) Bloom.intensity.value = mhyBloomIntensity * mhyBloomExpossure;
+        var bloom = Bloom;
+        if (!bloom) return;
+#if LCL_CUSTOM_URP
+        bloom.mhyBloomExpossure.value = mhyBloomExpossure;
+        bloom.intensity.value = mhyBloomIntensity;
+#else
+        // Stock URP has no separate prefilter exposure control.
+        bloom.intensity.value = mhyBloomIntensity * mhyBloomExpossure;
+#endif
     }
 
     public Bloom Bloom

@@ -128,8 +128,14 @@ public class UIEvents : MonoBehaviour
 
     public void OnOutlineSwitch(bool value)
     {
-        if (!outlineRenderer) return;
-        foreach (var feature in outlineRenderer.rendererFeatures)
+        var data = outlineRenderer;
+#if LCL_CUSTOM_URP
+        if (!data && GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset pipeline &&
+            pipeline.rendererDataList != null && pipeline.rendererDataList.Length > 0)
+            data = pipeline.rendererDataList[0];
+#endif
+        if (!data) return;
+        foreach (var feature in data.rendererFeatures)
             if (feature && feature.name == "Outline") feature.SetActive(value);
     }
 

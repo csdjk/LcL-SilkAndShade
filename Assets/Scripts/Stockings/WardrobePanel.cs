@@ -2,8 +2,16 @@ using System;
 using UnityEngine;
 using UnityEngine.UI;
 
-internal sealed class WardrobePanel : IDisposable
+internal sealed partial class WardrobePanel : IDisposable
 {
+#if UNITY_EDITOR
+    // Optional editor panel. Calls are omitted when the extension is absent.
+    partial void BuildEditorCreator();
+    partial void LayoutEditorCreator(float width);
+    partial void TickEditorCreator();
+    partial void DisposeEditorCreator();
+#endif
+
     readonly Camera camera;
     readonly StockingInteraction interaction;
     readonly Canvas original, controls;
@@ -613,6 +621,9 @@ internal sealed class WardrobePanel : IDisposable
         notice = Label(Box(note, "Message", 0, 0, 244, 46), "", 22);
         notice.color = Paper;
         note.gameObject.SetActive(false);
+#if UNITY_EDITOR
+        BuildEditorCreator();
+#endif
         Refresh();
         Tick();
     }
@@ -769,6 +780,9 @@ internal sealed class WardrobePanel : IDisposable
         PositionSheet(lighting);
         PositionSheet(ambience);
         PlaceTools(width, height);
+#if UNITY_EDITOR
+        LayoutEditorCreator(width);
+#endif
         bottom.anchoredPosition = new Vector2(WindowLeft, compact ? -80 : 78 - height);
         hint.rectTransform.anchoredPosition = new Vector2(0, compact ? -47 : 48);
         ((RectTransform)notice.transform.parent).anchoredPosition = new Vector2((width - 244) * .5f, 167 - height);
@@ -819,6 +833,9 @@ internal sealed class WardrobePanel : IDisposable
         if (layoutWidth != Screen.width || layoutHeight != Screen.height) Layout();
         notice.transform.parent.gameObject.SetActive(Time.unscaledTime < noticeUntil);
         if (hidden) return;
+#if UNITY_EDITOR
+        TickEditorCreator();
+#endif
         bool posing = interaction.body.ShowingTPose;
         if (displayedTPose != posing)
         {
@@ -849,6 +866,9 @@ internal sealed class WardrobePanel : IDisposable
 
     public void Dispose()
     {
+#if UNITY_EDITOR
+        DisposeEditorCreator();
+#endif
         if (oldLighting) oldLighting.SetActive(true);
         if (ViewerFrostFeature.Overlay == controls)
         {
