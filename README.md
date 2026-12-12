@@ -1,8 +1,8 @@
 # LcL-SilkAndShade · 丝与影
 
-用 Unity URP 实现风格化角色渲染与实时织物交互。拖动袜口，花纹和破口会随布料一起滑动、堆叠。拉伸面料时，力度和方向会改变破口的形状。
+用 Unity URP 实现风格化角色渲染与实时织物交互。在线试玩可切换刻晴、八重神子、黄泉和镜流。拖动八重神子的发梢、衣摆或耳坠，松手观察回弹。拖动袜口，花纹和破口会随布料一起滑动、堆叠。拉伸面料时，力度和方向会改变破口的形状。
 
-**[在线试玩 · 刻晴的衣橱](https://csdjk.github.io/LcLGenshinImpact/viewer/)**　·　[下载录屏（25.8 秒，8.36 MB）](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)　·　[接入指南](Docs/Integration.md)
+**[在线试玩 · 丝与影](https://csdjk.github.io/LcLGenshinImpact/viewer/)**　·　[下载录屏（25.8 秒，8.36 MB）](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)　·　[接入指南](Docs/Integration.md)
 
 https://github.com/user-attachments/assets/b28c2343-26a4-40f8-928a-6ecaea6086d0
 

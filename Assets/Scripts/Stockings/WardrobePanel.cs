@@ -19,7 +19,11 @@ internal sealed partial class WardrobePanel : IDisposable
     readonly RectTransform root, panel, briefs, lighting, ambience, tools, bottom, glossLabel;
     readonly RectTransform styleViewport, styleContent, styleScrollRail, styleScrollThumb;
     readonly ScrollRect styleScroll;
-    readonly Button allStyles, thighStyles;
+    readonly Button allStyles, thighStyles, originalStyle;
+    readonly RectTransform navigation, windRow;
+    readonly CharacterRosterPanel roster;
+    StarRailWardrobeActor alternate;
+    bool IsAlternate => alternate != null;
     readonly Button undo, repair, unpin, poseButton, resetView, takePhoto, visibility;
     readonly RectTransform tooltip;
     readonly Image visibilityIcon, poseIcon;
@@ -34,29 +38,24 @@ internal sealed partial class WardrobePanel : IDisposable
     Vector2? windowPosition;
     int layoutWidth, layoutHeight;
     bool hidden, displayedTPose, thighHighOnly;
-    const float WindowLeft = 22, WindowWidth = 422;
-    const float StyleListTop = 100, StyleListWidth = 390, StyleFooter = 64, SheetBottomGap = 96;
-    const float CompactSheetTop = 176;
-    const float ToolSize = 52, ToolStep = 60;
-    const float TabSize = 52, NavWidth = 4 * TabSize + 8;
+    const float WindowWidth = 422, StyleListTop = 126, StyleListWidth = 386;
+    const float ToolSize = 43, ToolStep = 51;
+    const int RailRadius = 2;
+    static readonly Color Ink = new Color32(32, 12, 75, 191);
+    static readonly Color Surface = new Color32(71, 39, 135, 156);
+    static readonly Color RailColor = new Color32(169, 128, 255, 108);
+    static readonly Color ActiveSurface = new Color32(104, 55, 196, 234);
+    static readonly Color Accent = new Color32(255, 205, 151, 255);
+    static readonly Color Paper = new Color32(255, 251, 245, 255);
+    static readonly Color ActiveIcon = new Color32(255, 230, 180, 255);
+    static readonly Color Muted = new Color32(221, 208, 255, 255);
+    static readonly Color PanelPaper = new Color32(32, 13, 71, 237);
+    static readonly Color TextInk = Paper;
 
-    static readonly Color Ink = new Color32(38, 44, 62, 127);
-    static readonly Color Surface = new Color32(13, 17, 27, 116);
-    static readonly Color RailColor = new Color32(214, 224, 244, 100);
-    static readonly Color ActiveSurface = new Color32(215, 226, 248, 55);
-    static readonly Color Accent = new Color32(223, 232, 244, 255);
-    static readonly Color Paper = new Color32(248, 248, 250, 255);
-    static readonly Color ActiveIcon = new Color32(40, 42, 58, 255);
-    static readonly Color InactiveToolbarIcon = new Color(1, 1, 1, .90f);
-    static readonly Color Muted = new Color32(211, 220, 235, 255);
-    static readonly Color PanelPaper = new Color32(29, 35, 50, 117);
-    static readonly Color TextInk = new Color32(239, 241, 245, 255);
-    const int RailRadius = 3;
-    static Sprite rounded, circle, sliderRail;
     static Material glass;
     static Font uiFont;
 
-    static RectTransform Box(Transform parent, string name, float x, float y, float w, float h)
+    internal static RectTransform Box(Transform parent, string name, float x, float y, float w, float h)
     {
         var rect = new GameObject(name, typeof(RectTransform)).GetComponent<RectTransform>();
         rect.SetParent(parent, false);
@@ -66,45 +65,21 @@ internal sealed partial class WardrobePanel : IDisposable
         return rect;
     }
 
-    static Sprite RoundSprite(int radius, bool sliced)
+    internal static Image Fill(RectTransform rect, Color color, bool round = true)
     {
-        const int samples = 3;
-        radius *= samples;
-        int size = 2 * radius + 4 * samples;
-        var texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
-        texture.name = "Viewer UI shape";
-        texture.wrapMode = TextureWrapMode.Clamp;
-        var pixels = new Color32[size * size];
-        float half = size * .5f;
-        for (int y = 0; y < size; y++)
-        for (int x = 0; x < size; x++)
-        {
-            var delta = new Vector2(Mathf.Max(0, Mathf.Abs(x + .5f - half) - half + radius),
-                                    Mathf.Max(0, Mathf.Abs(y + .5f - half) - half + radius));
-            float edge = radius + .5f - delta.magnitude;
-            float opacity = Mathf.Clamp01(edge);
-            pixels[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(255 * opacity));
-        }
-        texture.SetPixels32(pixels);
-        texture.Apply(false, true);
-        var border = sliced ? Vector4.one * radius : Vector4.zero;
-        return Sprite.Create(texture, new Rect(0, 0, size, size), Vector2.one * .5f,
-            100 * samples, 0, SpriteMeshType.FullRect, border);
-    }
-
-    static Image Fill(RectTransform rect, Color color, bool round = true)
-    {
-        var image = rect.gameObject.AddComponent<Image>();
+        Image image = round ? rect.gameObject.AddComponent<AtelierShape>() : rect.gameObject.AddComponent<Image>();
+        if (round) image.material = glass;
         image.color = color;
-        if (round)
-        {
-            image.sprite = rounded;
-            image.type = Image.Type.Sliced;
-        }
         return image;
     }
 
-    static Text Label(RectTransform rect, string value, int size = 19, TextAnchor align = TextAnchor.MiddleCenter)
+    static void State(Image image, bool selected, Color normal)
+    {
+        image.color = selected ? ActiveSurface : normal;
+        if (image is AtelierShape shape) shape.Select(selected);
+    }
+
+    internal static Text Label(RectTransform rect, string value, int size = 19, TextAnchor align = TextAnchor.MiddleCenter)
     {
         var label = rect.gameObject.AddComponent<Text>();
         label.font = uiFont;
@@ -116,17 +91,12 @@ internal sealed partial class WardrobePanel : IDisposable
         return label;
     }
 
-    static Button AddButton(Image image, Action click)
+    internal static Button AddButton(Image image, Action click)
     {
         var button = image.gameObject.AddComponent<ViewerHintButton>();
         button.targetGraphic = image;
         button.navigation = new Navigation { mode = Navigation.Mode.None };
-        var colors = button.colors;
-        colors.highlightedColor = new Color32(248, 248, 250, 255);
-        colors.pressedColor = new Color32(188, 193, 202, 255);
-        colors.selectedColor = Color.white;
-        colors.fadeDuration = .10f;
-        button.colors = colors;
+        button.transition = Selectable.Transition.None;
         button.onClick.AddListener(() => click());
         return button;
     }
@@ -142,25 +112,25 @@ internal sealed partial class WardrobePanel : IDisposable
 
     static void Select(Button button, bool selected)
     {
-        button.image.color = selected ? ActiveSurface : Surface;
-        var label = button.GetComponentInChildren<Text>();
-        if (label) label.color = selected ? Accent : TextInk;
+        State(button.image, selected, Surface);
+        var label = button.GetComponentInChildren<Text>(true);
+        if (label) label.color = selected ? ActiveIcon : Muted;
     }
 
-    static Image Dot(RectTransform rect, Color color)
+    internal static Image Dot(RectTransform rect, Color color)
     {
-        var dot = Fill(rect, color, false);
-        dot.sprite = circle;
+        var dot = (AtelierShape)Fill(rect, color);
+        dot.Shape(999);
         return dot;
     }
 
 
-    // ViewerHudIcons uses ten columns, ordered left to right from the top row.
+    // Ordered to match Tools/bake-atelier-icons.py.
     enum Glyph
     {
         Stocking, Hanger, Sun, Wind, Reset, Camera, Eye, EyeOff, Close, Grip,
         Pose, Play, Undo, Repair, Unpin, Volume, Muted, WindOff, Bloom, Outline,
-        RimLight, Lock, Unlock
+        RimLight, Lock, Unlock, Chevron, Check, Spark, Emblem, Cursor, Pause
     }
     static Sprite[] glyphs;
 
@@ -168,10 +138,10 @@ internal sealed partial class WardrobePanel : IDisposable
     {
         if (glyphs == null || !glyphs[0])
         {
-            var texture = Resources.Load<Texture2D>("Stockings/ViewerHudIcons");
-            const int columns = 10;
+            var texture = Resources.Load<Texture2D>("Stockings/AtelierGlyphs");
+            const int columns = 8;
             int edge = texture.width / columns;
-            glyphs = new Sprite[(int)Glyph.Unlock + 1];
+            glyphs = new Sprite[(int)Glyph.Pause + 1];
             for (int i = 0; i < glyphs.Length; i++)
             {
                 int cellX = (i % columns) * edge, cellY = texture.height - (i / columns + 1) * edge;
@@ -185,22 +155,41 @@ internal sealed partial class WardrobePanel : IDisposable
         return image;
     }
 
-    static void Plate(RectTransform rect, bool panel = false)
+    internal static void Plate(RectTransform rect, bool panel = false)
     {
-        Fill(rect, panel ? PanelPaper : Ink).material = glass;
+        ((AtelierShape)Fill(rect, panel ? PanelPaper : Ink)).Shape(13, 0, true);
+    }
+
+    internal static void Rule(Transform parent, float x, float y, float length, Color tint)
+    {
+        Fill(Box(parent, "Line", x, y, length, 1.5f), tint, false).raycastTarget = false;
+    }
+
+    internal static Image Diamond(Transform parent, float x, float y, float size, Color tint)
+    {
+        var jewel = Box(parent, "Diamond", x, y, size, size);
+        jewel.pivot = Vector2.one * .5f;
+        jewel.localRotation = Quaternion.Euler(0, 0, 45);
+        var image = Fill(jewel, tint, false);
+        image.raycastTarget = false;
+        return image;
     }
 
     static Button Orb(Transform parent, string name, Glyph glyph, float x, float y, float size, Action apply, bool accent = false)
     {
-        var outer = Dot(Box(parent, name, x, y, size, size),
-            accent ? new Color32(230, 235, 246, 231) : Ink);
-        outer.material = glass;
-        Color glyphColor = accent ? new Color32(31, 33, 43, 255) : Color.white;
-        Icon(outer.transform, glyph, size * .225f, size * .225f, size * .55f, glyphColor);
-        return AddButton(outer, apply);
+        bool docked = parent.name == "Tools";
+        var disc = Dot(Box(parent, name, x, y, size, size), accent ? ActiveSurface : docked ? Color.clear : Ink);
+        ((AtelierShape)disc).Shape(999, 0, !docked);
+        float edge = size * (accent ? .56f : .50f);
+        var hover = Dot(Box(disc.transform,"Hover",0,0,size,size),new Color32(156,92,255,120));
+        hover.raycastTarget = false;
+        Icon(disc.transform, glyph, (size-edge)/2, (size-edge)/2, edge, accent ? ActiveIcon : Paper);
+        var button = AddButton(disc, apply);
+        ((ViewerHintButton)button).BindHighlight(hover);
+        return button;
     }
 
-    void ToolHint(Button button, Func<string> label) =>
+    internal void ToolHint(Button button, Func<string> label) =>
         ((ViewerHintButton)button).BindHint(this, label);
 
     internal void ShowHint(RectTransform anchor, string text)
@@ -231,22 +220,25 @@ internal sealed partial class WardrobePanel : IDisposable
 
     static void SetIconState(Button button, Image image, bool selected)
     {
-        button.image.color = selected ? Paper : Ink;
-        image.color = selected ? ActiveIcon : Paper;
+        State(button.image, selected, button.name=="T Pose" ? Color.clear : Surface);
+        image.color = selected ? ActiveIcon : Muted;
+        var caption = button.transform.Find("State label");
+        if (caption) caption.GetComponent<Text>().color = image.color;
     }
 
     Text Heading(RectTransform sheet, string name)
     {
-        var header = Box(sheet, "Drag header", 1, 1, WindowWidth - 2, 50);
-        Fill(header, Color.clear, false);
-        header.gameObject.AddComponent<ViewerWindowDrag>().Bind(sheet, root, MoveWindow);
-        Icon(sheet, Glyph.Grip, 331, 16, 19, Muted);
-        var close = ButtonAt(sheet, "关闭", 362, 2, 50, 48, () => TogglePanel(sheet), false);
-        Icon(close.transform, Glyph.Close, 15, 14, 20, Paper);
-        ToolHint(close, () => "关闭");
-        var heading = Label(Box(sheet, "Title", 17, 2, 312, 47), name, 22, TextAnchor.MiddleLeft);
-        heading.color = Paper;
-        return heading;
+        var header = Box(sheet,"Drag header",0,0,WindowWidth-70,65);
+        Fill(header,Color.clear,false);
+        header.gameObject.AddComponent<ViewerWindowDrag>().Bind(sheet,root,MoveWindow);
+        var icon = sheet == panel ? Glyph.Stocking : sheet == briefs ? Glyph.Hanger : sheet == lighting ? Glyph.Sun : Glyph.Wind;
+        Icon(sheet,icon,22,22,25,Accent);
+        Icon(sheet,Glyph.Grip,310,24,21,new Color32(217,205,229,154));
+        var close=Orb(sheet,"关闭",Glyph.Close,362,16,35,()=>TogglePanel(sheet));
+        close.image.color=Surface;
+        ToolHint(close,()=>"关闭");
+        Rule(sheet,21,66,380,new Color32(189,131,255,54));
+        return Label(Box(sheet,"Title",58,6,248,54),name,22,TextAnchor.MiddleLeft);
     }
 
     static Slider Track(Transform parent, string name, float x, float y, float w, float h)
@@ -264,9 +256,7 @@ internal sealed partial class WardrobePanel : IDisposable
             bar.anchorMax = new Vector2(1, .5f);
             bar.pivot = new Vector2(.5f, .5f);
             bar.anchoredPosition = Vector2.zero;
-            var image = Fill(bar, color, false);
-            image.sprite = sliderRail;
-            image.type = Image.Type.Sliced;
+            var image = Dot(bar, color);
             image.raycastTarget = false;
         }
         DrawRail(rail, RailColor);
@@ -277,6 +267,7 @@ internal sealed partial class WardrobePanel : IDisposable
         knob.anchorMax = new Vector2(0, 1);
         knob.pivot = Vector2.one * .5f;
         var graphic = Dot(knob, Paper);
+        Dot(Box(knob,"Core",5,5,8,8),new Color32(118,65,204,255)).raycastTarget=false;
         var control = rect.gameObject.AddComponent<Slider>();
         control.navigation = new Navigation { mode = Navigation.Mode.None };
         control.fillRect = progress;
@@ -290,9 +281,9 @@ internal sealed partial class WardrobePanel : IDisposable
         Label(Box(parent, name + " label", 18, y, 124, 54), name, 20, TextAnchor.MiddleLeft);
         var control = Track(parent, name + " level", 141, y, 190, 54);
         float saved = initial > 0 ? initial : .6f;
-        var toggle = ButtonAt(parent, name + " toggle", 345, y + 2, 58, 50,
+        var toggle = ButtonAt(parent, name + " toggle", 351, y + 6, 46, 42,
             () => control.value = control.value > 0 ? 0 : saved, false);
-        var state = Icon(toggle.transform, on, 16, 11, 26, Paper);
+        var state = Icon(toggle.transform, on, 12, 10, 22, Paper);
         ToolHint(toggle, () => (control.value > 0 ? "关闭" : "恢复") + name);
         void UpdateLevel(float value)
         {
@@ -309,23 +300,22 @@ internal sealed partial class WardrobePanel : IDisposable
     RectTransform Sheet(string name, float height)
     {
         var sheet = Box(root, name, 0, 0, WindowWidth, height);
-        Plate(sheet, true);
+        GlassCard(sheet, true);
+        sheet.gameObject.AddComponent<WardrobeReveal>();
         return sheet;
     }
 
     void TogglePanel(RectTransform selected)
     {
-        bool open = !selected.gameObject.activeSelf;
-        RectTransform[] sheets = { panel, briefs, lighting, ambience };
-        for (int i = 0; i < sheets.Length; i++)
+        openSheet = openSheet == selected ? null : selected;
+        Layout();
+        for(int i=0; i<sheets.Length; i++)
         {
-            bool show = open && selected == sheets[i];
-            if (show) PositionSheet(sheets[i]);
-            sheets[i].gameObject.SetActive(show);
-            var tab = tabs[i];
-            tab.image.color = show ? ActiveSurface : Color.clear;
-            tab.transform.Find("Icon").GetComponent<Image>().color = show ? Color.white : InactiveToolbarIcon;
-            tab.transform.Find("Current").gameObject.SetActive(show);
+            var sheet = sheets[i];
+            bool show = openSheet == sheet;
+            sheet.GetComponent<WardrobeReveal>().Show(show, portraitMode);
+            State(tabs[i].image, show, Color.clear);
+            tabIcons[i].color = show ? ActiveIcon : Paper;
         }
     }
 
@@ -355,13 +345,13 @@ internal sealed partial class WardrobePanel : IDisposable
                 value.text = Format(v);
             });
         }
-        CopySlider("时间", "LightTime", 57, "");
-        CopySlider("光线方向", "LightDir", 111, "°");
+        CopySlider("时间", "LightTime", 82, "");
+        CopySlider("光线方向", "LightDir", 140, "°");
         if (reflection)
         {
-            Label(Box(lighting, "Floor blur", 18, 165, 133, 52), "倒影模糊", 22, TextAnchor.MiddleLeft);
-            var blur = Track(lighting, "Reflection blur", 145, 165, 180, 52);
-            var value = Label(Box(lighting, "Value", 328, 165, 76, 52), "", 20);
+            Label(Box(lighting, "Floor blur", 18, 198, 133, 52), "倒影模糊", 19, TextAnchor.MiddleLeft);
+            var blur = Track(lighting, "Reflection blur", 145, 198, 180, 52);
+            var value = Label(Box(lighting, "Value", 328, 198, 76, 52), "", 20);
             blur.maxValue = 12;
             blur.SetValueWithoutNotify(reflection.settings.blur);
             value.text = blur.value.ToString("0.0");
@@ -376,8 +366,9 @@ internal sealed partial class WardrobePanel : IDisposable
         {
             var old = Array.Find(toggles, t => t.transform.parent.name == source);
             if (!old) throw new InvalidOperationException("Missing lighting control: " + source);
-            var button = ButtonAt(lighting, label, x, 224, 90, 50, () => old.isOn = !old.isOn, false);
-            var image = Icon(button.transform, icon, 32, 12, 26, Paper);
+            var button = ButtonAt(lighting, label, x+3, 268, 84, 64, () => old.isOn = !old.isOn, false);
+            var image = Icon(button.transform, icon, 31, 8, 22, Paper);
+            Label(Box(button.transform,"State label",1,32,82,27),label== "锁定光线" ? "锁定" : label,16);
             void Sync(bool enabled)
             {
                 if (icon == Glyph.Lock) image.sprite = glyphs[(int)(enabled ? Glyph.Lock : Glyph.Unlock)];
@@ -408,8 +399,8 @@ internal sealed partial class WardrobePanel : IDisposable
         var styles = new Button[Cuts.Length];
         var swatches = new Image[Palette.Length];
         int style = 0, shade = 0;
-        Heading(briefs, "内裤");
-        var colorName = Label(Box(briefs,"Color",18,182,380,42),"",22,TextAnchor.MiddleLeft);
+        Heading(briefs, "内装");
+        var colorName = Label(Box(briefs,"Color",20,215,380,42),"",18,TextAnchor.MiddleLeft);
 
         void Apply()
         {
@@ -442,7 +433,7 @@ internal sealed partial class WardrobePanel : IDisposable
             block.SetVector("_BriefColor",color.linear);
             block.SetVector("_TrimColor",trim.linear);
             lining.SetPropertyBlock(block);
-            colorName.text = Shades[shade];
+            colorName.text = "选色    " + Shades[shade];
             for (int i=0;i<styles.Length;i++)
                 Select(styles[i], i == style);
             for (int i=0;i<swatches.Length;i++)
@@ -452,7 +443,7 @@ internal sealed partial class WardrobePanel : IDisposable
         for (int i=0;i<styles.Length;i++)
         {
             int index = i;
-            var button = ButtonAt(briefs,Cuts[i],18+i%2*196,58+i/2*61,188,53,()=>{
+            var button = ButtonAt(briefs,Cuts[i],22+i%2*196,88+i/2*61,180,45,()=>{
                 style = index;
                 Apply();
             });
@@ -461,16 +452,16 @@ internal sealed partial class WardrobePanel : IDisposable
         for (int i=0;i<swatches.Length;i++)
         {
             int index = i;
-            var button = ButtonAt(briefs,Shades[i],18+i%4*98,228+i/4*60,90,52,()=>{
+            var button = ButtonAt(briefs,Shades[i],18+i%4*98,265+i/4*60,90,52,()=>{
                 shade = index;
                 Apply();
             }, false);
             button.image.color = Color.clear;
-            var chip = Fill(Box(button.transform,"Swatch",4,4,82,44),Palette[i]);
+            var chip = Dot(Box(button.transform,"Swatch",25,6,40,40),Palette[i]);
             chip.raycastTarget = false;
-            swatches[i] = Dot(Box(chip.transform, "Selected color", 65, 6, 11, 11), Ink);
+            swatches[i] = Ring(chip.transform, "Selected color",-4,-4,48,48,Accent);
             swatches[i].raycastTarget = false;
-            Dot(Box(swatches[i].transform, "Dot", 3, 3, 5, 5), Paper).raycastTarget = false;
+
         }
         Apply();
     }
@@ -480,10 +471,7 @@ internal sealed partial class WardrobePanel : IDisposable
         this.camera = camera;
         this.interaction = interaction;
         if (!uiFont) uiFont = Resources.Load<Font>("Stockings/KeqingUI");
-        if (!rounded) rounded = RoundSprite(12, true);
-        if (!sliderRail) sliderRail = RoundSprite(RailRadius, true);
         if (!glass) glass = new Material(Resources.Load<Shader>("Stockings/ViewerGlass")) { name = "Viewer glass UI" };
-        if (!circle) circle = RoundSprite(32, false);
         original = GameObject.Find("Canvas").GetComponent<Canvas>();
         oldLighting = original.transform.Find("Panel").gameObject;
         var reflection = UnityEngine.Object.FindObjectOfType<UnityEngine.Rendering.Universal.PlanerReflection>();
@@ -491,40 +479,27 @@ internal sealed partial class WardrobePanel : IDisposable
         controls.renderMode = RenderMode.ScreenSpaceOverlay;
         ViewerFrostFeature.Viewer = camera;
         ViewerFrostFeature.Overlay = controls;
-        controls.pixelPerfect = true;
+        controls.pixelPerfect = false;
+        controls.additionalShaderChannels |= AdditionalCanvasShaderChannels.TexCoord1 | AdditionalCanvasShaderChannels.TexCoord2;
         controls.sortingOrder = original.sortingOrder + 1;
         root = Box(controls.transform, "Wardrobe", 0, 0, 0, 0);
-        panel = Sheet("Styles", 543);
-        briefs = Sheet("Briefs panel", 360);
-        lighting = Sheet("Lighting", 290);
-        ambience = Sheet("Ambience", 233);
-
-        var navigation = Box(root, "Navigation", WindowLeft, 12, NavWidth, TabSize + 8);
-        Plate(navigation);
-        string[] labels = { "丝袜", "内裤", "光照", "环境" };
-        RectTransform[] sheets = { panel, briefs, lighting, ambience };
-        for (int i = 0; i < tabs.Length; i++)
-        {
-            RectTransform sheet = sheets[i];
-            string name = labels[i];
-            var tab = ButtonAt(navigation, name, 4 + i * TabSize, 4, TabSize, TabSize, () => TogglePanel(sheet), false);
-            ToolHint(tab, () => name);
-            tabs[i] = tab;
-            tab.image.color = Color.clear;
-            Icon(tab.transform, (Glyph)i, 13, 10, 26, InactiveToolbarIcon);
-            var marker = Fill(Box(tab.transform, "Current", 18, 43, 16, 2.5f), Accent, false);
-            marker.raycastTarget = false;
-            marker.gameObject.SetActive(false);
-            sheet.gameObject.SetActive(false);
-        }
+        BuildStage();
+        panel = Sheet("Styles", 580);
+        briefs = Sheet("Briefs panel", 395);
+        lighting = Sheet("Lighting", 357);
+        ambience = Sheet("Ambience", 282);
+        sheets = new[]{panel,briefs,lighting,ambience};
+        navigation = Box(root,"Navigation",0,0,180,254);
+        BuildNavigation();
 
         BuildBriefs(lining);
         BuildLighting(oldLighting.transform, reflection);
         oldLighting.SetActive(false);
         Heading(ambience, "环境");
-        Level(ambience, "背景音乐", 56, interaction.audio.Music, Glyph.Volume, Glyph.Muted, v => interaction.audio.Music = v);
-        Level(ambience, "织物音效", 111, interaction.audio.Effects, Glyph.Volume, Glyph.Muted, v => interaction.audio.Effects = v);
-        Level(ambience, "微风", 166, interaction.body.skirt.Wind, Glyph.Wind, Glyph.WindOff, v => interaction.body.skirt.Wind = v);
+        Level(ambience, "背景音乐", 81, interaction.audio.Music, Glyph.Volume, Glyph.Muted, v => interaction.audio.Music = v);
+        Level(ambience, "织物音效", 146, interaction.audio.Effects, Glyph.Volume, Glyph.Muted, v => interaction.audio.Effects = v);
+        windRow = Box(ambience, "Character wind", 0, 211, WindowWidth, 54);
+        Level(windRow, "微风", 0, interaction.body.skirt.Wind, Glyph.Wind, Glyph.WindOff, v => interaction.body.skirt.Wind = v);
 
         title = Heading(panel, "");
         var wardrobe = interaction.wardrobe;
@@ -532,13 +507,22 @@ internal sealed partial class WardrobePanel : IDisposable
         int hemCount = 0;
         foreach (var style in wardrobe.styles)
             if (style.HasHem) hemCount++;
-        allStyles = ButtonAt(panel, "全部", 16, 56, 116, 34, () => FilterStyles(false));
-        thighStyles = ButtonAt(panel, "过膝", 140, 56, 116, 34, () => FilterStyles(true));
-        allStyles.GetComponentInChildren<Text>().text = "全部 " + frames.Length;
-        thighStyles.GetComponentInChildren<Text>().text = "过膝 " + hemCount;
+        allStyles = ButtonAt(panel, "全部", 18, 78, 118, 38, () => FilterStyles(false));
+        thighStyles = ButtonAt(panel, "过膝", 143, 78, 118, 38, () => FilterStyles(true));
+        originalStyle = ButtonAt(panel, "原始服装", 268, 80, 136, 34, () =>
+        {
+            if (!alternate) return;
+            alternate.SelectStyle(-1);
+            Refresh();
+        });
+        originalStyle.gameObject.SetActive(false);
+        foreach (var tab in new[] { allStyles, thighStyles, originalStyle })
+            tab.GetComponentInChildren<Text>(true).fontSize = 17;
+        allStyles.GetComponentInChildren<Text>(true).text = "全部 " + frames.Length;
+        thighStyles.GetComponentInChildren<Text>(true).text = "过膝 " + hemCount;
         thighStyles.interactable = hemCount > 0;
 
-        styleViewport = Box(panel, "Styles viewport", 16, StyleListTop, StyleListWidth, 320);
+        styleViewport = Box(panel, "Styles viewport", 18, StyleListTop, StyleListWidth, 320);
         Fill(styleViewport, Color.clear, false);
         styleViewport.gameObject.AddComponent<RectMask2D>();
         styleContent = Box(styleViewport, "Styles content", 0, 0, StyleListWidth, 320);
@@ -548,12 +532,13 @@ internal sealed partial class WardrobePanel : IDisposable
         styleScroll.horizontal = false;
         styleScroll.vertical = true;
         styleScroll.movementType = ScrollRect.MovementType.Clamped;
-        styleScroll.scrollSensitivity = 34;
+        styleScroll.scrollSensitivity = 41;
+        styleScroll.decelerationRate = .085f;
         styleScroll.inertia = true;
         styleScrollRail = Box(panel, "Styles scroll hint", 410, StyleListTop, 3, 320);
-        Fill(styleScrollRail, new Color32(211, 220, 235, 40)).raycastTarget = false;
+        Fill(styleScrollRail, new Color32(128, 67, 218, 72)).raycastTarget = false;
         styleScrollThumb = Box(styleScrollRail, "Position", 0, 0, 3, 40);
-        Fill(styleScrollThumb, new Color32(223, 232, 244, 160)).raycastTarget = false;
+        Fill(styleScrollThumb, new Color32(192, 150, 255, 216)).raycastTarget = false;
         styleScroll.onValueChanged.AddListener(_ => UpdateStyleScrollHint());
         for (int i = 0; i < frames.Length; i++)
         {
@@ -561,32 +546,42 @@ internal sealed partial class WardrobePanel : IDisposable
             var style = wardrobe.styles[i];
             var rect = Box(styleContent, style.title, i % 3 * 131, i / 3 * 107, 126, 101);
             frames[i] = Fill(rect, Surface);
+
             AddButton(frames[i], () =>
             {
-                interaction.SelectStyle(index);
+                if (alternate) alternate.SelectStyle(index); else interaction.SelectStyle(index);
                 Refresh();
             });
-            var preview = Box(rect, "Preview", 5, 5, 116, 66).gameObject.AddComponent<RawImage>();
+            var preview = Box(rect, "Preview", 4, 4, 116, 66).gameObject.AddComponent<AtelierPreview>();
+            preview.material = glass;
             preview.texture = style.preview;
             preview.enabled = style.preview;
             preview.raycastTarget = false;
             Label(Box(rect, "Name", 3, 70, 120, 28), style.title, 18);
+            var check = Dot(Box(rect,"Selected",8,8,19,19),Accent);
+            check.raycastTarget=false;
+            Icon(check.transform,Glyph.Check,2,2,15,new Color32(47,14,91,255));
+            check.gameObject.AddComponent<AtelierCheck>();
+            check.gameObject.SetActive(false);
         }
         glossLabel = Box(panel, "Gloss", 18, 488, 86, 44);
-        Label(glossLabel, "光泽", 22, TextAnchor.MiddleLeft);
-        slider = Track(panel, "Sheen", 108, 488, 295, 44);
-        slider.onValueChanged.AddListener(wardrobe.SetGloss);
+        Label(glossLabel, "光泽", 18, TextAnchor.MiddleLeft);
+        slider = Track(panel, "Sheen", 87, 488, 249, 44);
+        glossValue = Label(Box(slider.transform,"Amount",250,0,68,44),"",17);
+        glossValue.color=Accent;
+        slider.onValueChanged.AddListener(v => glossValue.text=Mathf.RoundToInt(v*100)+"%");
+        slider.onValueChanged.AddListener(v => { if (alternate) alternate.SetGloss(v); else wardrobe.SetGloss(v); });
 
         bottom = Box(root, "Actions", 18, 0, 0, 0);
-        undo = Orb(bottom, "撤销", Glyph.Undo, 0, 0, ToolSize, interaction.Undo);
-        repair = Orb(bottom, "修复丝袜", Glyph.Repair, ToolStep, 0, ToolSize, interaction.Repair);
+        undo = Orb(bottom, "撤销", Glyph.Undo, 0, 0, ToolSize, camera.GetComponent<CameraController>().UndoTear);
+        repair = Orb(bottom, "修复丝袜", Glyph.Repair, ToolStep, 0, ToolSize, camera.GetComponent<CameraController>().Repair);
         unpin = Orb(bottom, "全部解锁", Glyph.Unpin, 2 * ToolStep, 0, ToolSize, interaction.ReleaseAll);
         ToolHint(undo, () => "撤销  Ctrl+z");
         ToolHint(repair, () => "修复丝袜");
         ToolHint(unpin, () => "全部解锁");
         hint = Label(Box(bottom, "Pin hint", 0, -48, 384, 42), "按 F 固定裙摆", 21, TextAnchor.MiddleLeft);
         hint.color = Paper;
-        hint.gameObject.AddComponent<Outline>().effectDistance = new Vector2(1, -1);
+
         for (int i = 0; i < pins.Length; i++)
         {
             int index = i;
@@ -595,6 +590,7 @@ internal sealed partial class WardrobePanel : IDisposable
         }
 
         tools = Box(root, "Tools", 0, 20, 3 * ToolStep + ToolSize, ToolSize);
+        dockGlass = GlassCard(Box(tools,"Control strip",0,0,244,64));
         var viewer = camera.GetComponent<CameraController>();
         poseButton = Orb(tools, "T Pose", Glyph.Pose, 0, 0, ToolSize, viewer.ToggleTPose);
         poseIcon = poseButton.transform.Find("Icon").GetComponent<Image>();
@@ -604,13 +600,15 @@ internal sealed partial class WardrobePanel : IDisposable
         visibilityIcon = visibility.transform.Find("Icon").GetComponent<Image>();
 
         tooltip = Box(controls.transform, "Button hint", 0, 0, 100, 32);
-        Fill(tooltip, new Color32(29, 34, 48, 244)).raycastTarget = false;
+        var tooltipGlass = Fill(tooltip, new Color32(37, 14, 88, 234));
+        tooltipGlass.material = glass;
+        tooltipGlass.raycastTarget = false;
         tooltipText = Label(Box(tooltip, "Text", 0, 0, 0, 0), "", 17);
         tooltipText.rectTransform.anchorMin = Vector2.zero;
         tooltipText.rectTransform.anchorMax = Vector2.one;
         tooltipText.color = Paper;
         tooltip.gameObject.SetActive(false);
-        ToolHint(poseButton, () => interaction.body.ShowingTPose ? "恢复动作" : "关闭动作  T Pose");
+        ToolHint(poseButton, () => alternate ? (alternate.Idle ? "暂停待机" : "播放待机") : (interaction.body.ShowingTPose ? "恢复动作" : "关闭动作  T Pose"));
         ToolHint(resetView, () => "归位");
         ToolHint(takePhoto, () => "截图  P");
         ToolHint(visibility, () => hidden ? "显示界面  H" : "隐藏界面  H");
@@ -621,6 +619,7 @@ internal sealed partial class WardrobePanel : IDisposable
         notice = Label(Box(note, "Message", 0, 0, 244, 46), "", 22);
         notice.color = Paper;
         note.gameObject.SetActive(false);
+        roster = new CharacterRosterPanel(this, root, viewer);
 #if UNITY_EDITOR
         BuildEditorCreator();
 #endif
@@ -630,7 +629,7 @@ internal sealed partial class WardrobePanel : IDisposable
 
     public void Capture()
     {
-        screenshot.Save(controls, interaction, saved =>
+        screenshot.Save(controls, alternate && alternate.Stockings != null ? alternate.Stockings : interaction, saved =>
         {
 #if UNITY_WEBGL && !UNITY_EDITOR
             notice.text = saved ? "已发起下载" : "截图失败";
@@ -645,6 +644,89 @@ internal sealed partial class WardrobePanel : IDisposable
     [System.Runtime.InteropServices.DllImport("__Internal")]
     static extern void LcLCreatorLinksVisible(int visible);
 #endif
+
+    internal void SetCharacterLoading(bool value) => roster.SetLoading(value);
+
+    internal void SetCharacter(string id, StarRailWardrobeActor actor)
+    {
+        alternate = actor;
+        if (actor && openSheet==briefs) TogglePanel(briefs);
+        tabs[1].gameObject.SetActive(!actor);
+        SetIdentity(id);
+        bool wind = !actor || actor.Stockings?.body.HasOutfit == true;
+        windRow.gameObject.SetActive(wind);
+        ambience.sizeDelta = new Vector2(WindowWidth, wind ? 282 : 217);
+        originalStyle.gameObject.SetActive(actor);
+        roster.SetSelected(id);
+        Refresh();
+        Layout();
+        Tick();
+    }
+
+    internal void SetWallpaperPresentation(bool interactive)
+    {
+        // The normal H shortcut leaves one show button. The desktop host
+        // hides every overlay until the user explicitly enters edit mode.
+        controls.enabled = interactive;
+        if (interactive) { if(hidden)ToggleVisibility(); Layout(); Refresh(); }
+    }
+
+    float SavedSlider(Transform parent,string name,float fallback)
+    {
+        var child = parent.Find(name);
+        var value = child ? child.GetComponent<Slider>() : null;
+        return value ? value.value : fallback;
+    }
+
+    void RestoreSlider(Transform parent,string name,float value)
+    {
+        var child = parent.Find(name);
+        var slider = child ? child.GetComponent<Slider>() : null;
+        if (slider && !float.IsNaN(value) && !float.IsInfinity(value))
+            slider.value = Mathf.Clamp(value,slider.minValue,slider.maxValue);
+    }
+
+    Toggle FindOldToggle(string source) => Array.Find(oldLighting.GetComponentsInChildren<Toggle>(true),
+        t => t.transform.parent.name == source);
+
+    bool SavedToggle(string source) { var t = FindOldToggle(source); return t && t.isOn; }
+
+    void RestoreToggle(string source,string label,bool value)
+    {
+        var toggle = FindOldToggle(source);
+        var button = lighting.Find(label);
+        if (toggle && button && toggle.isOn != value) button.GetComponent<Button>().onClick.Invoke();
+    }
+
+    internal void CaptureWallpaperControls(WallpaperSnapshot state)
+    {
+        state.lightTime = SavedSlider(lighting,"LightTime",0);
+        state.lightDirection = SavedSlider(lighting,"LightDir",168);
+        state.floorBlur = SavedSlider(lighting,"Reflection blur",3.5f);
+        state.music = interaction.audio.Music;
+        state.effects = interaction.audio.Effects;
+        state.wind = interaction.body.skirt.Wind;
+        state.bloom = SavedToggle("Bloom");
+        state.outline = SavedToggle("Outline");
+        state.rim = SavedToggle("Rim");
+        state.lockLight = SavedToggle("LockDir");
+    }
+
+    internal void RestoreWallpaperControls(WallpaperSnapshot state)
+    {
+        RestoreToggle("LockDir","锁定光线",false);
+        RestoreSlider(lighting,"LightTime",state.lightTime);
+        RestoreSlider(lighting,"LightDir",state.lightDirection);
+        RestoreSlider(lighting,"Reflection blur",state.floorBlur);
+        RestoreSlider(ambience,"背景音乐 level",state.music);
+        RestoreSlider(ambience,"织物音效 level",state.effects);
+        RestoreSlider(windRow,"微风 level",state.wind);
+        RestoreToggle("Bloom","泛光",state.bloom);
+        RestoreToggle("Outline","描边",state.outline);
+        RestoreToggle("Rim","边缘光",state.rim);
+        RestoreToggle("LockDir","锁定光线",state.lockLight);
+        Refresh();
+    }
 
     public void ToggleVisibility()
     {
@@ -665,13 +747,18 @@ internal sealed partial class WardrobePanel : IDisposable
     public void Refresh()
     {
         var w = interaction.wardrobe;
-        title.text = w.Current.title;
-        slider.SetValueWithoutNotify(w.Gloss);
+        int index = alternate ? alternate.StyleIndex : w.Index;
+        title.text = "丝袜    " + (index >= 0 ? w.styles[index].title : "原始服装");
+        slider.SetValueWithoutNotify(alternate ? alternate.Gloss : w.Gloss);
+        slider.interactable = index >= 0;
+        glossValue.text = index < 0 ? "-" : Mathf.RoundToInt(slider.value*100)+"%";
+        Select(originalStyle, index < 0);
         for (int i = 0; i < frames.Length; i++)
         {
-            bool selected = i == w.Index;
-            frames[i].color = selected ? ActiveSurface : Surface;
-            frames[i].GetComponentInChildren<Text>(true).color = selected ? Accent : TextInk;
+            bool selected = i == index;
+            State(frames[i], selected, Surface);
+            frames[i].transform.Find("Selected").gameObject.SetActive(selected);
+            frames[i].GetComponentInChildren<Text>(true).color = selected ? ActiveIcon : TextInk;
         }
     }
 
@@ -701,160 +788,35 @@ internal sealed partial class WardrobePanel : IDisposable
         styleScrollThumb.anchoredPosition = new Vector2(0, -(view - thumb) * progress);
     }
 
-    void Layout()
-    {
-        layoutWidth = Screen.width;
-        layoutHeight = Screen.height;
-        // On a portrait high-DPI phone the backing buffer can be much taller
-        // than the CSS viewport. Size the controls against its width as well.
-        float heightScale = Screen.height / 895f;
-        if (Screen.width >= Screen.height) heightScale = Mathf.Clamp(heightScale, .55f, 1.20f);
-        float pixels = Mathf.Min(heightScale, Screen.width / 456f);
-        // Keep a row, the fixed footer and the tools reachable on short landscape views.
-        pixels = Mathf.Min(pixels, Screen.height / 516f);
-        if (tooltip) tooltip.gameObject.SetActive(false);
-        if (!Mathf.Approximately(controls.scaleFactor, pixels)) controls.scaleFactor = pixels;
-        float width = Screen.width / pixels;
-        float height = Screen.height / pixels;
-        bool compact = width < 748;
-        bool drawer = width < 920;
-        bool narrow = drawer;
-        int columns = narrow ? 4 : 3;
-        int cardWidth = narrow ? 94 : 126;
-        int previewHeight = narrow ? 48 : 66;
-        int captionY = previewHeight + 4;
-        int stride = narrow ? 86 : 107;
-        int count = 0;
-        var styles = interaction.wardrobe.styles;
-        for (int i = 0; i < frames.Length; i++)
-            if (!thighHighOnly || styles[i].HasHem) count++;
-        float gridHeight = Mathf.Max(0, Mathf.CeilToInt(count / (float)columns) * stride - 6);
-        float listTop = compact ? CompactSheetTop : 76;
-        float available = height - listTop - SheetBottomGap - StyleListTop - StyleFooter;
-        float listHeight = Mathf.Clamp(gridHeight, 48, Mathf.Max(48, available));
-        float oldRange = Mathf.Max(0, styleContent.rect.height - styleViewport.rect.height);
-        float scroll = oldRange > 0 ? Mathf.Clamp01(styleContent.anchoredPosition.y / oldRange) : 0;
-        float contentHeight = Mathf.Max(listHeight, gridHeight);
-        styleScroll.StopMovement();
-        styleViewport.sizeDelta = new Vector2(StyleListWidth, listHeight);
-        styleContent.sizeDelta = new Vector2(StyleListWidth, contentHeight);
-        styleContent.anchoredPosition = new Vector2(0, scroll * (contentHeight - listHeight));
-        styleScrollRail.sizeDelta = new Vector2(3, listHeight);
-        float glossY = StyleListTop + listHeight + 10;
-        panel.sizeDelta = new Vector2(WindowWidth, glossY + 54);
-        glossLabel.anchoredPosition = new Vector2(18, -glossY);
-        ((RectTransform)slider.transform).anchoredPosition = new Vector2(108, -glossY);
-        Select(allStyles, !thighHighOnly);
-        Select(thighStyles, thighHighOnly);
-        int visible = 0;
-        for (int i = 0; i < frames.Length; i++)
-        {
-            bool show = !thighHighOnly || styles[i].HasHem;
-            frames[i].gameObject.SetActive(show);
-            if (!show) continue;
-            var card = frames[i].rectTransform;
-            card.anchoredPosition = new Vector2(visible % columns * (narrow ? 98 : 131), -(visible / columns) * stride);
-            visible++;
-            card.sizeDelta = new Vector2(cardWidth, stride - 6);
-            var preview = card.Find("Preview").GetComponent<RawImage>();
-            preview.rectTransform.sizeDelta = new Vector2(cardWidth - 10, previewHeight);
-            // A missing asset leaves its preview empty, never a substitute garment.
-            preview.enabled = preview.texture && preview.texture.width > 0 && preview.texture.height > 0;
-            if (preview.enabled)
-            {
-                float visibleWidth = (cardWidth - 10f) * preview.texture.height / (previewHeight * preview.texture.width);
-                visibleWidth = Mathf.Min(1, visibleWidth);
-                preview.uvRect = new Rect((1 - visibleWidth) * .5f, 0, visibleWidth, 1);
-            }
-            var caption = card.Find("Name").GetComponent<Text>();
-            caption.rectTransform.anchoredPosition = new Vector2(3, -captionY);
-            caption.rectTransform.sizeDelta = new Vector2(cardWidth - 6, 28);
-            caption.resizeTextForBestFit = true;
-            caption.resizeTextMinSize = 12;
-            caption.resizeTextMaxSize = narrow ? 16 : 18;
-            caption.fontSize = narrow ? 16 : 18;
-        }
-        UpdateStyleScrollHint();
-        PositionSheet(panel);
-        PositionSheet(briefs);
-        PositionSheet(lighting);
-        PositionSheet(ambience);
-        PlaceTools(width, height);
-#if UNITY_EDITOR
-        LayoutEditorCreator(width);
-#endif
-        bottom.anchoredPosition = new Vector2(WindowLeft, compact ? -80 : 78 - height);
-        hint.rectTransform.anchoredPosition = new Vector2(0, compact ? -47 : 48);
-        ((RectTransform)notice.transform.parent).anchoredPosition = new Vector2((width - 244) * .5f, 167 - height);
-    }
-
-    void PositionSheet(RectTransform sheet)
-    {
-        float scale = controls.scaleFactor;
-        float height = Screen.height / scale;
-        bool drawer = Screen.width / scale < 920;
-        var home = new Vector2(WindowLeft, drawer ? sheet.rect.height + 96 - height : -76);
-        sheet.anchoredPosition = ClampWindow(sheet, windowPosition ?? home);
-    }
-
-    void MoveWindow(RectTransform sheet, Vector2 position)
-    {
-        sheet.anchoredPosition = ClampWindow(sheet, position);
-        windowPosition = sheet.anchoredPosition;
-    }
-
-    Vector2 ClampWindow(RectTransform sheet, Vector2 position)
-    {
-        const float inset = 8;
-        Vector2 viewport = new Vector2(Screen.width, Screen.height) / controls.scaleFactor;
-        Vector2 limit = Vector2.Max(Vector2.one * inset, viewport - sheet.rect.size - Vector2.one * inset);
-        if (sheet == panel)
-            limit.y = Mathf.Max(inset, viewport.y - sheet.rect.height - SheetBottomGap);
-        float x = Mathf.Clamp(position.x, inset, limit.x);
-        // Leave the tabs reachable when a sheet is dragged into their column.
-        float top = x < WindowLeft + NavWidth && x + sheet.rect.width > WindowLeft ? Mathf.Min(76, limit.y) : inset;
-        // Compact screens put Undo and pin hints below the tabs.
-        if (sheet == panel && viewport.x < 748) top = Mathf.Min(CompactSheetTop, limit.y);
-        return new Vector2(x, -Mathf.Clamp(-position.y, top, limit.y));
-    }
-
-    void PlaceTools(float width, float height)
-    {
-        float toolsWidth = hidden ? ToolSize : 3 * ToolStep + ToolSize;
-        tools.sizeDelta = new Vector2(toolsWidth, ToolSize);
-        ((RectTransform)visibility.transform).anchoredPosition = new Vector2(hidden ? 0 : 3 * ToolStep, 0);
-        // Wide layouts keep the HTML fullscreen control at the lower right.
-        float inset = Mathf.Clamp(width - 650, 22, 72);
-        tools.anchoredPosition = new Vector2(width - toolsWidth - inset, 78 - height);
-    }
-
     public void Tick()
     {
+        if (!controls.enabled) return;
         if (layoutWidth != Screen.width || layoutHeight != Screen.height) Layout();
         notice.transform.parent.gameObject.SetActive(Time.unscaledTime < noticeUntil);
         if (hidden) return;
 #if UNITY_EDITOR
         TickEditorCreator();
 #endif
-        bool posing = interaction.body.ShowingTPose;
+        bool posing = alternate ? !alternate.Idle : interaction.body.ShowingTPose;
         if (displayedTPose != posing)
         {
             displayedTPose = posing;
-            poseIcon.sprite = glyphs[(int)(posing ? Glyph.Play : Glyph.Pose)];
+            poseIcon.sprite = glyphs[(int)(posing ? Glyph.Play : alternate ? Glyph.Pause : Glyph.Pose)];
             SetIconState(poseButton, poseIcon, posing);
         }
-        bool damaged = interaction.Count > 0;
+        bool damaged = alternate ? (alternate.Stockings != null ? alternate.WearingStockings && alternate.Stockings.Count>0 : alternate.StyleIndex>=0) : interaction.Count>0;
         undo.gameObject.SetActive(damaged);
         repair.gameObject.SetActive(damaged);
         var skirt = interaction.body.skirt;
-        unpin.gameObject.SetActive(!interaction.body.ShowingTPose && skirt.Count > 0);
+        unpin.gameObject.SetActive(!alternate && !interaction.body.ShowingTPose && skirt.Count > 0);
         ((RectTransform)unpin.transform).anchoredPosition = new Vector2(damaged ? 2 * ToolStep : 0, 0);
-        string instruction = interaction.body.CanPin ? "按 F 固定裙摆" : skirt.Held ? "请先解开一个固定点" : "";
+        string instruction = alternate ? "" : interaction.body.CanPin ? "按 F 固定裙摆" : skirt.Held ? "请先解开一个固定点" : "";
         if (hint.text != instruction) hint.text = instruction;
         hint.gameObject.SetActive(instruction.Length > 0);
+        gesturing.gameObject.SetActive(!portraitMode && !damaged && !unpin.gameObject.activeSelf && instruction.Length==0);
         for (int i = 0; i < pins.Length; i++)
         {
-            bool show = !interaction.body.ShowingTPose && i < skirt.Count;
+            bool show = !alternate && !interaction.body.ShowingTPose && i < skirt.Count;
             Vector3 point = show ? camera.WorldToScreenPoint(skirt.PinWorld(i)) : Vector3.zero;
             show = show && point.z > 0 && point.x >= 0 && point.x <= Screen.width && point.y >= 0 && point.y <= Screen.height;
             pins[i].gameObject.SetActive(show);
@@ -875,6 +837,7 @@ internal sealed partial class WardrobePanel : IDisposable
             ViewerFrostFeature.Viewer = null;
             ViewerFrostFeature.Overlay = null;
         }
+        roster?.Dispose();
         if (controls) UnityEngine.Object.Destroy(controls.gameObject);
         if (glass) UnityEngine.Object.Destroy(glass);
         glass = null;

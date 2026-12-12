@@ -21,7 +21,19 @@ public class CameraController : MonoBehaviour
     Gesture gesture;
     Mouse dragMouse;
     Camera view;
-    Transform actor;
+    Transform actor, defaultActor;
+    StarRailWardrobeActor alternate, cachedWardrobe;
+    readonly Dictionary<string,(int style,float gloss,bool idle)> actorSettings =
+        new Dictionary<string,(int,float,bool)>();
+    internal string CurrentCharacter => currentCharacter;
+    string currentCharacter = "Keqing";
+    bool switching;
+    WallpaperSession wallpaper;
+    internal bool WallpaperSwitching => switching;
+    int desktopButtons;
+    bool desktopHover;
+    Vector2 desktopPixel;
+    bool IsDefaultActor => !alternate;
     StockingInteraction fabric;
     CharacterDrag character;
     Vector3 home, focus, framedHome;
@@ -50,7 +62,7 @@ public class CameraController : MonoBehaviour
 #endif
     void Awake()
     {
-        actor = rotateObject.Find("keQing2");
+        actor = defaultActor = rotateObject.Find("keQing2");
         character = new CharacterDrag(actor);
     }
 
@@ -62,6 +74,7 @@ public class CameraController : MonoBehaviour
         actorRotation = actor.localRotation;
         ResetView();
         fabric = new StockingInteraction(view, actor, character);
+        wallpaper = WallpaperSession.TryAttach(this);
 #if UNITY_WEBGL && !UNITY_EDITOR
         StartCoroutine(NotifyFirstFrame());
 #endif
@@ -79,11 +92,83 @@ public class CameraController : MonoBehaviour
     }
 #endif
 
+    internal void SelectCharacter(string id)
+    {
+        if (switching || id == currentCharacter) return;
+        CancelPointer();
+        StartCoroutine(SwitchCharacter(id));
+    }
+
+    System.Collections.IEnumerator SwitchCharacter(string id)
+    {
+        switching = true;
+        fabric.SetCharacterLoading(true);
+        StarRailWardrobeActor next = null;
+        if (cachedWardrobe && cachedWardrobe.characterId==id)
+            next=cachedWardrobe;
+        else if (id != "Keqing")
+        {
+            var request = Resources.LoadAsync<GameObject>("StarRail/Adapted/" + id);
+            yield return request;
+            var prefab = request.asset as GameObject;
+            if (prefab)
+            {
+                var instance = Instantiate(prefab, rotateObject, false);
+                instance.SetActive(false);
+                next = instance.GetComponent<StarRailWardrobeActor>();
+                if (!next) Destroy(instance);
+            }
+            if (!next)
+            {
+                switching = false;
+                fabric.SetCharacter(currentCharacter, alternate);
+                Debug.LogWarning("Character resource is not available: " + id);
+                yield break;
+            }
+            next.transform.localPosition = defaultActor.localPosition;
+            next.transform.localRotation = actorRotation;
+            next.transform.localScale = defaultActor.localScale;
+            next.BindSharedStage();
+            if (next.stockingData)
+            {
+                next.AttachStockings(view, fabric.audio);
+                // Keep the one expensive cloth solver alive across roster changes.
+                cachedWardrobe=next;
+            }
+            else if (actorSettings.TryGetValue(id,out var saved))
+            {
+                next.SelectStyle(saved.style);
+                next.SetGloss(saved.gloss);
+                if(saved.idle!=next.Idle)next.ToggleIdle();
+            }
+        }
+
+        if (alternate)
+        {
+            alternate.gameObject.SetActive(false);
+            if (alternate!=cachedWardrobe)
+            {
+                actorSettings[currentCharacter]=(alternate.StyleIndex,alternate.Gloss,alternate.Idle);
+                Destroy(alternate.gameObject);
+            }
+        }
+
+        alternate = next;
+        currentCharacter = id;
+        defaultActor.gameObject.SetActive(!alternate);
+        actor = alternate ? alternate.transform : defaultActor;
+        if (alternate) alternate.gameObject.SetActive(true);
+        ResetView();
+        switching = false;
+        fabric.SetCharacter(id, alternate);
+    }
+
     public void ResetView()
     {
         turnSpeed = 0;
         transform.SetPositionAndRotation(home, homeRotation);
         actor.localRotation = actorRotation;
+        if (alternate && alternate.Stockings != null) alternate.CancelGrip();
         focus = HomeFocus;
         FrameHome();
     }
@@ -96,7 +181,7 @@ public class CameraController : MonoBehaviour
     internal void ToggleTPose()
     {
         bool adjustView = AtHomeView;
-        fabric.ToggleTPose();
+        if (IsDefaultActor) fabric.ToggleTPose(); else alternate.ToggleIdle();
         if (adjustView)
             FrameHome();
         else
@@ -108,7 +193,7 @@ public class CameraController : MonoBehaviour
         framedAspect = view.aspect;
         framedHome = home;
         transform.position = home;
-        if (!character.ShowingTPose) return;
+        if (!IsDefaultActor || !character.ShowingTPose) return;
 
         // In a perspective view the distance from viewport center scales as
         // z / (z + retreat). Reserve room beyond the last finger joint for the skin.
@@ -132,8 +217,9 @@ public class CameraController : MonoBehaviour
 
     public void Zoom(Vector2 pixel, float amount)
     {
-        var hit = fabric.Pick(pixel);
+        var hit = IsDefaultActor ? fabric.Pick(pixel) : default(StockingSurface.Hit);
         Vector3 anchor = hit.hit ? hit.world : OnPlane(pixel, focus);
+        if (!IsDefaultActor && alternate.TryPick(view, pixel, out var point)) anchor = point;
         float depth = Vector3.Dot(anchor - transform.position, transform.forward);
         if (depth <= 0)
             return;
@@ -142,7 +228,11 @@ public class CameraController : MonoBehaviour
         focus = anchor;
     }
 
-    void Update() => fabric?.body.BeforeAnimation();
+    void Update()
+    {
+        if (wallpaper && wallpaper.Paused) return;
+        if (IsDefaultActor) fabric?.body.BeforeAnimation();
+    }
     void TurnActor(float pixels, float dt)
     {
         // Rotate just the character. The stage also contains the floor and sky.
@@ -187,9 +277,40 @@ public class CameraController : MonoBehaviour
         transform.RotateAround(focus, transform.right, next - pitch);
     }
 
+    void UpdateFabric(Vector2 pixel, bool hover)
+    {
+        if (IsDefaultActor) { fabric.Update(pixel,hover); return; }
+        // Pick the pose seen on the previous frame, then remove the procedural
+        // layer and evaluate this frame's animation before simulating the outfit.
+        alternate.Tick(Time.unscaledDeltaTime);
+        if (alternate.Stockings != null)
+        {
+            alternate.Stockings.body.OutfitWind = fabric.body.skirt.Wind;
+            alternate.Stockings.Update(pixel,hover);
+        }
+        else fabric.audio.Tick(Time.unscaledDeltaTime,false);
+        fabric.TickPanel();
+        alternate.UpdateFace();
+    }
+
     void LateUpdate()
     {
-        if (character.ShowingTPose && !Mathf.Approximately(framedAspect, view.aspect) && AtHomeView)
+        if (wallpaper && !wallpaper.Interactive)
+        {
+            if (wallpaper.Paused || fabric == null || switching)
+            {
+                // Pause/transition invalidation is handled once by WallpaperSession.
+                return;
+            }
+            wallpaper.Pointer?.Publish(actor,view);
+            wallpaper.Pointer?.Dispatch(this);
+            ProcessPointer(desktopPixel,false,0,false,false,false,
+                (desktopButtons&1)!=0,(desktopButtons&2)!=0,(desktopButtons&4)!=0,
+                null,Time.unscaledDeltaTime,true);
+            UpdateFabric(desktopPixel,desktopHover&&gesture==Gesture.None);
+            return;
+        }
+        if (IsDefaultActor && character.ShowingTPose && !Mathf.Approximately(framedAspect, view.aspect) && AtHomeView)
             FrameHome();
         // Keep one coordinate source until release, even if another pointing
         // device becomes current while the button is held.
@@ -200,12 +321,12 @@ public class CameraController : MonoBehaviour
         var selected = EventSystem.current ? EventSystem.current.currentSelectedGameObject : null;
         if (selected && selected.TryGetComponent<UnityEngine.UI.InputField>(out var textField) && textField.isFocused)
             keyboard = null;
-        if (mouse == null || fabric == null)
+        if (mouse == null || fabric == null || switching)
             return;
         Vector2 pixel = mouse.position.ReadValue();
         if (!Application.isFocused)
         {
-            fabric.Update(pixel, false);
+            UpdateFabric(pixel, false);
             return;
         }
 
@@ -217,7 +338,7 @@ public class CameraController : MonoBehaviour
         if (pointerPressed || (keyboard != null && keyboard.anyKey.wasPressedThisFrame))
             fabric.UnlockAudio();
 
-        if (keyboard != null && keyboard.fKey.wasPressedThisFrame)
+        if (IsDefaultActor && keyboard != null && keyboard.fKey.wasPressedThisFrame)
             fabric.Pin();
         if (keyboard != null && keyboard.hKey.wasPressedThisFrame)
             fabric.ToggleInterface();
@@ -226,32 +347,46 @@ public class CameraController : MonoBehaviour
         bool ui = EventSystem.current && EventSystem.current.IsPointerOverGameObject();
         if (keyboard != null && (keyboard.leftCtrlKey.isPressed || keyboard.rightCtrlKey.isPressed) && keyboard.zKey.wasPressedThisFrame)
             UndoTear();
+        ProcessPointer(pixel,ui,mouse.scroll.y.ReadValue(),
+            mouse.leftButton.wasPressedThisFrame,mouse.rightButton.wasPressedThisFrame,mouse.middleButton.wasPressedThisFrame,
+            mouse.leftButton.isPressed,mouse.rightButton.isPressed,mouse.middleButton.isPressed,
+            mouse,Time.unscaledDeltaTime,true);
+        UpdateFabric(pixel, gesture == Gesture.None && !ui && pixel.x >= 0 && pixel.y >= 0 && pixel.x < Screen.width && pixel.y < Screen.height);
+    }
+
+    // Keep the input state machine shared with WebGL and normal edit mode.
+    void ProcessPointer(Vector2 pixel,bool ui,float scroll,bool leftDown,bool rightDown,bool middleDown,
+        bool leftHeld,bool rightHeld,bool middleHeld,Mouse mouse,float dt,bool advanceIdle)
+    {
         if (gesture == Gesture.None && !ui)
         {
-            float scroll = mouse.scroll.y.ReadValue();
             if (scroll != 0)
             {
                 turnSpeed = 0;
                 Zoom(pixel, Mathf.Sign(scroll));
             }
-            if (mouse.middleButton.wasPressedThisFrame)
+            if (middleDown)
                 gesture = Gesture.Pan;
-            else if (mouse.rightButton.wasPressedThisFrame)
+            else if (rightDown)
             {
                 gesture = Gesture.OrbitCamera;
                 empty = false;
             }
-            else if (mouse.leftButton.wasPressedThisFrame)
+            else if (leftDown)
             {
-                var hit = fabric.Pick(pixel);
+                var hit = IsDefaultActor ? fabric.Pick(pixel) : default(StockingSurface.Hit);
                 empty = !hit.hit;
-                if (fabric.CanGrab(hit))
+                if (IsDefaultActor && fabric.CanGrab(hit))
                 {
                     fabric.Begin(hit, pixel);
                     gesture = Gesture.Pull;
                 }
-                else
-                    gesture = Gesture.TurnActor;
+                else if (!IsDefaultActor && alternate.TryBegin(view, pixel))
+                {
+                    empty = false;
+                    gesture = Gesture.Pull;
+                }
+                else gesture = Gesture.TurnActor;
             }
 
             if (gesture != Gesture.None)
@@ -264,24 +399,24 @@ public class CameraController : MonoBehaviour
             }
         }
 
-        float dt = Time.unscaledDeltaTime;
         Vector2 delta = pixel - previous;
         switch (gesture)
         {
             case Gesture.None:
-                if (turnSpeed != 0)
+                if (advanceIdle && turnSpeed != 0)
                     CoastActor(dt);
                 break;
             case Gesture.Pull:
-                fabric.Drag(pixel, mouse.leftButton.isPressed);
-                if (!mouse.leftButton.isPressed)
+                if (IsDefaultActor) fabric.Drag(pixel, leftHeld);
+                else alternate.Drag(pixel, leftHeld);
+                if (!leftHeld)
                     EndGesture();
                 break;
             case Gesture.Pan:
                 Vector3 shift = OnPlane(previous, focus) - OnPlane(pixel, focus);
                 transform.position += shift;
                 focus += shift;
-                if (!mouse.middleButton.isPressed)
+                if (!middleHeld)
                     EndGesture();
                 break;
             case Gesture.TurnActor:
@@ -298,7 +433,7 @@ public class CameraController : MonoBehaviour
                     }
                 }
                 bool orbit = gesture == Gesture.OrbitCamera;
-                bool pressed = (orbit ? mouse.rightButton : mouse.leftButton).isPressed;
+                bool pressed = (orbit ? rightHeld : leftHeld);
                 if (rotating)
                 {
                     if (orbit && delta.sqrMagnitude > 0)
@@ -329,21 +464,63 @@ public class CameraController : MonoBehaviour
         }
 
         previous = pixel;
-        fabric.Update(pixel, gesture == Gesture.None && !ui && pixel.x >= 0 && pixel.y >= 0 && pixel.x < Screen.width && pixel.y < Screen.height);
+    }
+
+    internal void ReceiveWallpaperPointer(int type,Vector2 pixel,int value)
+    {
+        if (!wallpaper || wallpaper.Interactive || wallpaper.Paused || fabric == null || switching)
+            return;
+        if (type == WallpaperPointerInput.Cancel)
+        {
+            ResetWallpaperPointer();
+            return;
+        }
+        if (type == WallpaperPointerInput.Leave)
+        {
+            desktopHover=false;
+            return;
+        }
+        desktopPixel=pixel;
+        desktopHover=true;
+        if(type==WallpaperPointerInput.Move) return;
+        bool leftDown=false,rightDown=false,middleDown=false;
+        float scroll=0;
+        if(type==WallpaperPointerInput.Down)
+        {
+            desktopButtons|=value;
+            leftDown=(value&1)!=0;
+            rightDown=(value&2)!=0;
+            middleDown=(value&4)!=0;
+            turnSpeed=0;
+            fabric.UnlockAudio();
+        }
+        else if(type==WallpaperPointerInput.Up) desktopButtons&=~value;
+        else if(type==WallpaperPointerInput.Wheel) scroll=value;
+        ProcessPointer(pixel,false,scroll,leftDown,rightDown,middleDown,
+            (desktopButtons&1)!=0,(desktopButtons&2)!=0,(desktopButtons&4)!=0,
+            null,Time.unscaledDeltaTime,false);
+    }
+
+    internal void ResetWallpaperPointer()
+    {
+        if(desktopButtons!=0||desktopHover||gesture!=Gesture.None||turnSpeed!=0)
+            CancelPointer();
+        desktopButtons=0;
+        desktopHover=false;
     }
 
     public void UndoTear()
     {
         EndGesture();
         clickTime = -1;
-        fabric?.Undo();
+        if (IsDefaultActor) fabric?.Undo(); else alternate.UndoHem();
     }
 
     public void Repair()
     {
         EndGesture();
         clickTime = -1;
-        fabric?.Repair();
+        if (IsDefaultActor) fabric?.Repair(); else alternate.ResetFabric();
     }
 
     void EndGesture(bool coast = false)
@@ -358,15 +535,73 @@ public class CameraController : MonoBehaviour
     {
         EndGesture();
         clickTime = -1;
-        fabric?.Cancel();
+        if (IsDefaultActor) fabric?.Cancel(); else alternate.CancelGrip();
     }
 
     void OnApplicationFocus(bool focused)
     {
-        if (!focused)
+        if (!focused && (!wallpaper || wallpaper.Interactive))
             CancelPointer();
     }
 
+    internal void SetWallpaperPresentation(bool interactive) => fabric?.SetWallpaperPresentation(interactive);
+
+    internal WallpaperSnapshot CaptureWallpaperSnapshot()
+    {
+        var state = new WallpaperSnapshot
+        {
+            character = currentCharacter,
+            style = IsDefaultActor ? fabric.wardrobe.Index : alternate.StyleIndex,
+            gloss = IsDefaultActor ? fabric.wardrobe.Gloss : alternate.Gloss,
+            cameraPosition = transform.position,
+            cameraRotation = transform.rotation,
+            actorRotation = actor.localRotation,
+            focus = focus,
+            idle = IsDefaultActor ? !character.ShowingTPose : alternate.Idle
+        };
+        fabric.CaptureWallpaperControls(state);
+        return state;
+    }
+
+    internal void RestoreWallpaperSnapshot(WallpaperSnapshot state)
+    {
+        if (state == null) return;
+        if (IsDefaultActor)
+        {
+            fabric.SelectStyle(Mathf.Clamp(state.style,0,fabric.wardrobe.styles.Length-1));
+            fabric.wardrobe.SetGloss(Mathf.Clamp01(state.gloss));
+            if (character.ShowingTPose == state.idle) fabric.ToggleTPose();
+        }
+        else
+        {
+            alternate.SelectStyle(Mathf.Clamp(state.style,-1,alternate.Styles.Length-1));
+            alternate.SetGloss(Mathf.Clamp01(state.gloss));
+            if (alternate.Idle != state.idle) alternate.ToggleIdle();
+        }
+        if (Finite(state.cameraPosition) && Finite(state.focus) &&
+            ValidRotation(state.cameraRotation) && ValidRotation(state.actorRotation) &&
+            state.cameraPosition.sqrMagnitude < 1000 && state.focus.sqrMagnitude < 1000 &&
+            Vector3.Distance(state.cameraPosition,state.focus) > .1f)
+        {
+            transform.SetPositionAndRotation(state.cameraPosition,state.cameraRotation);
+            focus = state.focus;
+            actor.localRotation = state.actorRotation;
+        }
+        fabric.RestoreWallpaperControls(state);
+    }
+
+    static bool Finite(Vector3 v) => !float.IsNaN(v.sqrMagnitude) && !float.IsInfinity(v.sqrMagnitude);
+    static bool ValidRotation(Quaternion q)
+    {
+        float length = q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w;
+        return length > .95f && length < 1.05f;
+    }
+
     void OnDisable() => CancelPointer();
-    void OnDestroy() => fabric?.Dispose();
+    void OnDestroy()
+    {
+        fabric?.Dispose();
+        if (cachedWardrobe) Destroy(cachedWardrobe.gameObject);
+        if (alternate && alternate!=cachedWardrobe) Destroy(alternate.gameObject);
+    }
 }

@@ -11,7 +11,45 @@ internal sealed class ViewerHintButton : Button
 {
     WardrobePanel panel;
     Func<string> caption;
+    Graphic highlight;
     Coroutine hold;
+    Coroutine motion;
+    bool over,down;
+    Vector3 velocity;
+    float tint;
+
+    // The root hit target keeps its layout position. Limit the effect to
+    // controls with a top-left pivot, leaving portrait motion to its own spring.
+    void Animate()
+    {
+        if (!isActiveAndEnabled || ((RectTransform)transform).pivot!=Vector2.up) return;
+        if (motion != null) StopCoroutine(motion);
+        motion=StartCoroutine(Spring(down?.979f:over?1.009f:1));
+    }
+
+    IEnumerator Spring(float scale)
+    {
+        var shape = targetGraphic as AtelierShape;
+        float glow = down ? 1 : over ? .64f : 0;
+        var target=Vector3.one*scale;
+        while ((transform.localScale-target).sqrMagnitude>.000002f || Mathf.Abs(tint-glow)>.001f)
+        {
+            tint = Mathf.MoveTowards(tint, glow, Time.unscaledDeltaTime * 6.8f);
+            if (shape) shape.Respond(tint);
+            transform.localScale=Vector3.SmoothDamp(transform.localScale,target,ref velocity,
+                down?.042f:.076f,3f,Time.unscaledDeltaTime);
+            yield return null;
+        }
+        transform.localScale=target;
+        if (shape) shape.Respond(tint=glow);
+        motion=null;
+    }
+
+    internal void BindHighlight(Graphic graphic)
+    {
+        highlight = graphic;
+        highlight.canvasRenderer.SetAlpha(0);
+    }
     int? touch, consumed;
 
     public void BindHint(WardrobePanel owner, Func<string> text)
@@ -39,6 +77,9 @@ internal sealed class ViewerHintButton : Button
     public override void OnPointerEnter(PointerEventData e)
     {
         base.OnPointerEnter(e);
+        over=!IsTouch(e);
+        Animate();
+        if (highlight) highlight.CrossFadeAlpha(1, .12f, true);
         if (panel != null && !IsTouch(e))
             panel.ShowHint((RectTransform)transform, caption());
     }
@@ -46,6 +87,9 @@ internal sealed class ViewerHintButton : Button
     public override void OnPointerExit(PointerEventData e)
     {
         base.OnPointerExit(e);
+        over=false;
+        Animate();
+        if (highlight) highlight.CrossFadeAlpha(0, .16f, true);
         if (touch == e.pointerId) CancelHold();
         panel?.HideHint((RectTransform)transform);
     }
@@ -53,6 +97,7 @@ internal sealed class ViewerHintButton : Button
     public override void OnPointerDown(PointerEventData e)
     {
         base.OnPointerDown(e);
+        if (e.button == PointerEventData.InputButton.Left) { down=true; Animate(); }
         if (e.button != PointerEventData.InputButton.Left || panel == null) return;
         CancelHold();
         consumed = null;
@@ -72,6 +117,8 @@ internal sealed class ViewerHintButton : Button
     public override void OnPointerUp(PointerEventData e)
     {
         base.OnPointerUp(e);
+        down=false;
+        Animate();
         if (touch != e.pointerId) return;
         CancelHold();
         panel?.HideHint((RectTransform)transform);
@@ -100,6 +147,13 @@ internal sealed class ViewerHintButton : Button
         CancelHold();
         consumed = null;
         panel?.HideHint((RectTransform)transform);
+        if (highlight) highlight.CrossFadeAlpha(0, 0, true);
+        if(motion!=null)StopCoroutine(motion);
+        over=down=false;
+        motion=null;
+        velocity=Vector3.zero;
+        if(targetGraphic is AtelierShape shape)shape.Respond(tint=0);
+        if(((RectTransform)transform).pivot==Vector2.up)transform.localScale=Vector3.one;
         base.OnDisable();
     }
 }

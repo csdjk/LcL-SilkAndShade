@@ -19,6 +19,7 @@ public sealed class StockingSurface
         readonly Transform[] bones;
         readonly Matrix4x4[] matrices;
         readonly Vector3[] rest, restNormals, blink;
+        internal Vector3 BindPosition(int index) => rest[index];
         readonly int[] sampled;
         int generation;
         float blinkWeight;
@@ -38,20 +39,23 @@ public sealed class StockingSurface
         Matrix4x4 worldToLocal;
         bool sampleNormals;
         static Vector3 ReadPoint(BinaryReader reader) => new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
-        public Part(BinaryReader reader, Transform root, string name)
+        public Part(BinaryReader reader, Transform root, string name, SkinnedMeshRenderer source = null)
         {
-            renderer = root.Find(name).GetComponent<SkinnedMeshRenderer>();
+            renderer = source ? source : root.Find(name).GetComponent<SkinnedMeshRenderer>();
             bones = renderer.bones;
-            int count = reader.ReadInt32();
+            // An additional face mesh needs depth testing, but no baked cloth data.
+            bool occluder = reader == null;
+            int count = occluder ? renderer.sharedMesh.vertexCount : reader.ReadInt32();
             if (renderer.sharedMesh.vertexCount != count)
                 throw new InvalidDataException("Rebake interaction data for " + name);
             positions = new Vector3[count];
             normals = new Vector3[count];
             sampled = new int[count];
             var mesh = renderer.sharedMesh;
-            bool shared = UsesMesh(name);
-            int indexCount = reader.ReadInt32();
+            bool shared = occluder || UsesMesh(name);
+            int indexCount = occluder ? 0 : reader.ReadInt32();
             triangles = shared ? mesh.triangles : new int[indexCount];
+            if (occluder) indexCount = triangles.Length;
             if (triangles.Length != indexCount)
                 throw new InvalidDataException("Interaction topology changed for " + name);
             if (!shared)
@@ -59,7 +63,7 @@ public sealed class StockingSurface
                     triangles[i] = reader.ReadInt32();
             regions = new GrabRegion[triangles.Length / 3];
             var positiveSide = new bool[regions.Length];
-            for (int i = 0; i < regions.Length; i++)
+            for (int i = 0; !occluder && i < regions.Length; i++)
             {
                 regions[i] = (GrabRegion)reader.ReadByte();
                 positiveSide[i] = reader.ReadBoolean();
@@ -639,9 +643,11 @@ public sealed class StockingSurface
     readonly int width, height;
     public Transform Space => body.renderer.transform;
 
-    public StockingSurface(Transform root)
+    public readonly int materialIndex;
+    public StockingSurface(Transform root, SkinnedMeshRenderer source = null, TextAsset data = null, int materialIndex = 0, SkinnedMeshRenderer face = null)
     {
-        var bytes = Resources.Load<TextAsset>("Stockings/Surface");
+        this.materialIndex=materialIndex;
+        var bytes = data ? data : Resources.Load<TextAsset>("Stockings/Surface");
         if (!bytes)
             throw new InvalidDataException("Run Tools/Stockings/Bake interaction data");
         using (var reader = new BinaryReader(new MemoryStream(bytes.bytes)))
@@ -650,8 +656,9 @@ public sealed class StockingSurface
             width = reader.ReadInt32();
             height = reader.ReadInt32();
             mask = reader.ReadBytes((width * height + 7) / 8);
-            body = new Part(reader, root, "body");
-            parts = new[]
+            body = new Part(reader, root, "body",source);
+            parts = face ? new[] {body, new Part(null, root, "face", face)} :
+                source ? new[] {body} : new[]
             {
                 body,
                 new Part(reader, root, "hair"),

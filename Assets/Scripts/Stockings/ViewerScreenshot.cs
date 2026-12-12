@@ -30,7 +30,8 @@ internal sealed class ViewerScreenshot : MonoBehaviour
         {
             image = ScreenCapture.CaptureScreenshotAsTexture();
             byte[] png = image.EncodeToPNG();
-            string name = "Keqing-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".png";
+            var viewer = Camera.main ? Camera.main.GetComponent<CameraController>() : null;
+            string name = (viewer ? viewer.CurrentCharacter : "Character") + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".png";
 #if UNITY_WEBGL && !UNITY_EDITOR
             saved = LcLDownloadViewerPng(png, png.Length, name) == 1;
 #else

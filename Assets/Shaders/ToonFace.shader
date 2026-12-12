@@ -8,6 +8,7 @@ Shader "LcL/ToonFace"
         _MainTexAlphaCutoff ("Main Tex Alpha Cutoff", Range(0, 1)) = 0.5
         [FoldoutEnd]_MainTexAlphaUse ("Main Tex Alpha Use(0,1,2,3)", Float) = 2
 
+        [HideInInspector] _HeadForward ("Head forward (w = use rig)", Vector) = (0,0,0,0)
         [Foldout()]_FACE_PARAMS ("Face Shadow", float) = 0
         [SingleLine]_FaceMapTex ("Face Map Tex", 2D) = "white" { }
         _FaceMapSoftness ("Face Map Softness", Range(0.0001, 1)) = 0.5
@@ -220,6 +221,7 @@ Shader "LcL/ToonFace"
                 float _UseVertexColorAO;
                 float _LightIntensity;
                 //Face Params
+                float4 _HeadForward;
                 float _FaceMapSoftness;
                 float _FaceMapRotateOffset;
                 float _ShadowTransitionRange;
@@ -288,6 +290,16 @@ Shader "LcL/ToonFace"
                 output.normalWS.w = (NdotL * 0.4975) + 0.5;
 
                 output.faceShadowUV = CalculateFaceShadowUV(lightDir, input.uv);
+                if (_HeadForward.w > 0.5)
+                {
+                    // The imported head bone has different axes than the mesh. Rotate
+                    // the horizontal light into the calibrated head frame instead.
+                    float2 f = _HeadForward.xz * rsqrt(max(dot(_HeadForward.xz,_HeadForward.xz),1e-5));
+                    float2 l = lightDir.xz * rsqrt(max(dot(lightDir.xz,lightDir.xz),.015));
+                    float side = dot(l,float2(f.y,-f.x));
+                    output.faceShadowUV.x = side > 0 ? 1-input.uv.x : input.uv.x;
+                    output.faceShadowUV.z = .5-.5*dot(f,l);
+                }
                 return output;
             }
 
@@ -351,8 +363,31 @@ Shader "LcL/ToonFace"
                 float alphaValue = useEmission ? albedoTex.w : 0.0;
 
                 // Face Shadow-----------------------
+                if (_HeadForward.w > .5)
+                {
+                    // Evaluate signed distance directly so frontal light never
+                    // collapses both ends of the transition to zero.
+                    float distanceToLight = SAMPLE_TEXTURE2D(_FaceMapTex, sampler_FaceMapTex, input.faceShadowUV.xy).a
+                        - (input.faceShadowUV.z + _FaceMapRotateOffset);
+                    float edge = max(_FaceMapSoftness, min(.055, .65*fwidth(distanceToLight)));
+                    float faceShadow = smoothstep(-edge, edge, distanceToLight);
+                    // The shared face atlas reserves black texels for the eyes and
+                    // mouth. Keep their painted contrast even in profile.
+                    float3 tint = lerp(_CoolShadowMultColor.rgb,_FirstShadowMultColor.rgb,saturate(_ES_CharacterColorTone));
+                    float3 skin = mainTexColor * lerp(lerp(1,tint,.69),1,faceShadow);
+                    float key = saturate(1-input.faceShadowUV.z);
+                    float form = smoothstep(.06,.94,saturate(dot(normalizeNormal,V)));
+                    skin *= lerp(float3(.97,.91,.90),float3(1,.97,.95),form);
+                    float3 makeup = mainTexColor * lerp(.89,1.01,key);
+                    float3 color = lerp(makeup,skin,smoothstep(.12,.85,lightMap.r));
+                    float3 fill = lerp(1,_ES_CharacterAmbientLightColor,saturate(_ES_CharacterAmbientLightOn)*.23);
+                    float3 sun = lerp(1,_ES_CharacterMainLightColor,.40);
+                    float ambient = lerp(1,_ES_CharacterAmbientBrightness,saturate(_ES_CharacterAmbientLightOn));
+                    color *= lerp(fill*ambient, sun*_ES_CharacterMainLightBrightness,.28+.54*key);
+                    color *= lerp(.91,1,atten);
+                    return half4(color,1);
+                }
                 float faceShadow = GetFaceShadow(input.faceShadowUV, _FaceMapRotateOffset, _FaceMapSoftness);
-                // return faceShadow;
 
                 //------------------------------------------
                 float lightMapOffset = lightMap.y - 0.5;

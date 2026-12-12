@@ -63,7 +63,7 @@ internal static class StockingSubdivision
         };
     }
 
-    static List<int> Refine(List<Vertex> vertices, List<int> source, float[] weights, int pass, bool vertical = false)
+    static List<int> Refine(List<Vertex> vertices, List<int> source, float[] weights, int pass, bool vertical = false, bool refineSkirt = true)
     {
         var cache = new Dictionary<(int, int), int>();
         var result = new List<int>(source.Count * 2);
@@ -76,7 +76,7 @@ internal static class StockingSubdivision
             Vector3 edge = b.position - a.position;
             Vector3 center = (a.position + b.position) * .5f;
             float blend = .5f;
-            bool skirt = a.side == 0 && b.side == 0 && center.y>.63f && center.y<GarmentLayout.Waist && Mathf.Abs(center.x)<.29f;
+            bool skirt = refineSkirt && a.side == 0 && b.side == 0 && center.y>.63f && center.y<GarmentLayout.Waist && Mathf.Abs(center.x)<.29f;
             if (vertical)
             {
                 // Resolve the cuff pressure along the leg without subdividing
@@ -175,7 +175,7 @@ internal static class StockingSubdivision
         return result;
     }
 
-    public static Mesh Create(Mesh source, Vector4[] leg)
+    public static Mesh Create(Mesh source, Vector4[] leg, int submesh = -1)
     {
         var p = source.vertices;
         var n = source.normals;
@@ -197,7 +197,7 @@ internal static class StockingSubdivision
             vertices.Add(new Vertex { position = p[i], normal = n[i], shapeNormal = smooth[WeldKey(p[i])].normalized, tangent = tangents[i], uv = uv[i], uv2 = uv2[i], color = colors[i], skin = skin[i], side = leg[i].w });
         // Repeated leg triangles otherwise blend the same transparent fold twice.
         // Rotate indices to a common start while preserving winding and UV splits.
-        var indices = source.triangles;
+        var indices = submesh < 0 ? source.triangles : source.GetTriangles(submesh);
         var triangles = new List<int>(indices.Length);
         var seen = new HashSet<(int, int, int)>();
         for (int i = 0; i < indices.Length; i += 3)
@@ -214,7 +214,7 @@ internal static class StockingSubdivision
         }
         var weights = new float[source.bindposes.Length];
         for (int pass = 0; pass < 4; pass++)
-            triangles = Refine(vertices, triangles, weights, pass);
+            triangles = Refine(vertices, triangles, weights, pass, false, submesh < 0);
         // Refine only the longitudinal span after the original curvature passes.
         // The shared-edge cache also stitches partial triangles at both limits.
         for (int pass = 0; pass < 8; ++pass)
@@ -237,7 +237,14 @@ internal static class StockingSubdivision
         result.SetColors(vertices.ConvertAll(v => (Color32)v.color));
         result.bindposes = source.bindposes;
         result.boneWeights = vertices.ConvertAll(v => v.skin).ToArray();
-        result.SetTriangles(triangles, 0);
+        if (submesh < 0) result.SetTriangles(triangles, 0);
+        else
+        {
+            result.subMeshCount = source.subMeshCount;
+            for (int i=0;i<source.subMeshCount;i++)
+                if (i == submesh) result.SetTriangles(triangles,i);
+                else result.SetTriangles(source.GetTriangles(i),i);
+        }
         return result;
     }
 }

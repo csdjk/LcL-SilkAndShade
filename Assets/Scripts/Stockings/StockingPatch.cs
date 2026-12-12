@@ -9,7 +9,7 @@ public sealed class StockingPatch : IDisposable
     struct Node
     {
         public int triangle;
-        public float along, spring, drag;
+        public float along, spring, drag, crease;
         public Vector3 bind, bary, rest, normal, offset, velocity, force, renderNormal, restNormal, position, neighbourOffset;
         public float influence, grip, area, restArea, extension, failure, load, neighbourWeight, travel, contact;
         public bool hole;
@@ -136,7 +136,7 @@ public sealed class StockingPatch : IDisposable
 
     internal Vector4 BindPoint => hit.bind;
     internal Vector3 SkinContact => hit.part.Contact(hit.triangle, hit.bary);
-    internal float RelativeTension(float distance) => distance / limit * (1 + .15f * strain);
+    internal float RelativeTension(float distance) => distance / limit;
     internal float Side => hit.bind.w;
     public bool Active => patch.activeSelf;
     public bool Held { get; private set; }
@@ -164,11 +164,18 @@ public sealed class StockingPatch : IDisposable
         for (int i = 0; i < bones.Length; i++)
         {
             var t = bones[i];
+            if (!t) continue;
             int segment = t.name == "ThighL" || t.name == "ThighR" ? 0 :
                 t.name == "KneeL" || t.name == "KneeR" ? 1 :
                 t.name == "FootL" || t.name == "FootR" ? 2 : -1;
-            if (segment < 0) continue;
             int side = t.name.EndsWith("L") ? 1 : 0;
+            if (t.name.StartsWith("Bip001 "))
+            {
+                // The FBX's anatomical right side has positive bind-space X.
+                segment = t.name.EndsWith(" Thigh") ? 0 : t.name.EndsWith(" Calf") ? 1 : t.name.EndsWith(" Foot") ? 2 : -1;
+                side = t.name.Contains(" R ") ? 1 : 0;
+            }
+            if (segment < 0) continue;
             legs[side, segment] = t;
             jointHeight[side, segment] = surface.poses[i].inverse.MultiplyPoint3x4(Vector3.zero).y;
         }
@@ -180,7 +187,7 @@ public sealed class StockingPatch : IDisposable
         patch.transform.SetParent(surface.Space, false);
         mesh.MarkDynamic();
         patch.AddComponent<MeshFilter>().sharedMesh = mesh;
-        material = new Material(surface.body.renderer.sharedMaterial);
+        material = new Material(surface.body.renderer.sharedMaterials[surface.materialIndex]);
         material.SetShaderPassEnabled("ToonOutlineLit", false);
         material.SetFloat("_CullMode", 0);
         material.SetFloat("_FabricBlend", (float)BlendMode.OneMinusSrcAlpha);
@@ -377,7 +384,7 @@ public sealed class StockingPatch : IDisposable
         Stop();
         hit = contact;
         radius = Mathf.Lerp(.066f, StockingGrid.MaxRadius, Mathf.InverseLerp(.10f, .69f, hit.bind.y));
-        limit = radius * 1.01f * damage.Style.elasticity;
+        limit = radius * 1.34f * damage.Style.elasticity;
         count = edgeCount = 0;
         foreach (int key in usedWelds) weld[key] = 0;
         usedWelds.Clear();
@@ -393,7 +400,7 @@ public sealed class StockingPatch : IDisposable
         Vector2 gripRay = StockingDamage.Radial(hit.bind);
         float gripRadius = gripRay.magnitude, gripU = StockingDamage.U(hit.bind);
         Vector2 gripRadial = gripRay.normalized;
-        float supportHeight = radius * .85f, supportWidth = radius * .60f;
+        float supportHeight = radius * .94f, supportWidth = radius * .75f;
         var nearby = surface.grid.Nearby(center.y);
         // Reserve from the candidate count and the baked grid density before
         // filling the shared simulation knots.
@@ -463,15 +470,16 @@ public sealed class StockingPatch : IDisposable
                     float du = Mathf.Abs(Mathf.Repeat(StockingDamage.U(bind) - gripU + .5f, 1) - .5f);
                     float arc = du * (2 * Mathf.PI) * .5f * (gripRadius + radial.magnitude);
                     float across = arc / supportWidth, along = (p.y - center.y) / supportHeight;
-                    float d = Mathf.Sqrt(across * across + along * along);
+                    // A flattened instep can put different points at the same
+                    // angle and height. Bound the falloff in 3D there as well.
+                    float finger = Vector3.Distance(p, center) / radius;
+                    float d = Mathf.Max(finger, Mathf.Sqrt(across * across + along * along));
                     float facing = Vector2.Dot(gripRadial, radial.normalized);
                     float sideWeight = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.02f, .55f, facing));
                     float influence = (1 - Mathf.SmoothStep(0, 1, Mathf.Clamp01(d))) * sideWeight;
                     firstEdge[index] = -1;
-                    // Keep the fingertip radius and rupture limit independent
-                    // of the surrounding support footprint.
-                    float finger = Vector3.Distance(p, center) / radius;
-                    float grip = (1 - Mathf.SmoothStep(0, 1, Mathf.Clamp01((finger - .026f) / .125f))) * sideWeight;
+                    // A rounded contact pad spreads the load over several courses.
+                    float grip = (1 - Mathf.SmoothStep(0, 1, (finger - .035f) / .175f)) * sideWeight;
                     nodes[index] = new Node
                     {
                         triangle = i,
@@ -481,8 +489,8 @@ public sealed class StockingPatch : IDisposable
                         influence = influence,
                         contact = Mathf.Clamp01(12 * influence),
                         grip = grip,
-                        spring = 255 / elasticity + 4350 * grip,
-                        drag = 30 + 53 * grip
+                        spring = (275 + 225 * influence) / elasticity + 1750 * grip,
+                        drag = 30 + 8 * influence + 31 * grip
                     };
                 }
 
@@ -622,8 +630,11 @@ public sealed class StockingPatch : IDisposable
             float z = a.z + (b.z - a.z) * sample.u + (c.z - a.z) * sample.v;
             float squared = x * x + y * y + z * z;
             if (squared <= .00015f * .00015f) continue;
-            float t = squared >= .00175f * .00175f ? 1 :
-                Mathf.Clamp01((Mathf.Sqrt(squared) - .00015f) / .00160f);
+            // Feather the hand-off to the lifted layer over several courses.
+            // A near-binary transfer leaves a dark ellipse at grazing angles.
+            const float fullLift = .007f;
+            float t = squared >= fullLift * fullLift ? 1 :
+                (Mathf.Sqrt(squared) - .00015f) / (fullLift - .00015f);
             byte value = (byte)Mathf.RoundToInt(255 * t * t * (3 - 2 * t));
             transferPixels[sample.pixel] = value;
             occupied |= value != 0;
@@ -718,10 +729,12 @@ public sealed class StockingPatch : IDisposable
         }
     }
 
-    public bool Pull(Vector3 worldDelta, float dt)
+    public bool Pull(Vector3 worldDelta, float handDistance, float dt)
     {
         Vector3 normal = Normal;
-        float distance = worldDelta.magnitude;
+        // The leg can brace against the tug while the pointer is still.
+        // That secondary motion must not push a held pinch past failure.
+        float distance = Mathf.Min(handDistance, worldDelta.magnitude);
         // Measure increasing cloth extension, so pauses and cursor jitter do
         // not accumulate damage. A short time filter makes a hard tug distinct
         // from slowly reaching the same break distance.
@@ -731,12 +744,17 @@ public sealed class StockingPatch : IDisposable
         loadingRate = Mathf.Lerp(loadingRate, outwardRate, 1 - Mathf.Exp(-interval / .05f));
         Tension = RelativeTension(distance);
         // The pinch follows small motions, then progressively resists the hand.
-        float compliance = 1f / (1f + .44f * Tension * Tension);
-        Vector3 drag = worldDelta * compliance;
+        float compliance = 1f / Mathf.Sqrt(1f + 1.82f * Tension * Tension);
+        Vector3 drag = Vector3.ClampMagnitude(worldDelta, handDistance) * compliance;
         // Start at the picked point. Blend in the small pinch lift over the
         // first centimetre so a stationary press does not move the cursor.
-        float liftBias = .005f * Mathf.SmoothStep(0,1,distance/.01f);
-        Vector3 delta = drag + normal * (liftBias + drag.magnitude * .40f - Mathf.Min(0, Vector3.Dot(drag, normal)));
+        float liftBias = .0035f * Mathf.SmoothStep(0,1,distance/.013f);
+        float outward = Vector3.Dot(drag, normal);
+        Vector3 tangent = drag - normal * outward;
+        // An outward pull already lifts the fabric. Sideways sweeps need
+        // clearance to bend back to the skin without folding through it.
+        float height = Mathf.Max(0, outward) + liftBias + .42f * tangent.magnitude;
+        Vector3 delta = tangent * (1 - .19f * Mathf.Clamp01(Tension)) + normal * height;
         pull = Vector3.ClampMagnitude(surface.Space.InverseTransformVector(delta), limit * 1.26f);
         if (Tension < 1)
             return false;
@@ -810,10 +828,9 @@ public sealed class StockingPatch : IDisposable
             if (n.influence < .008f)
                 continue;
             n.load = Held ? 1 : rupturing ? 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(n.failure - .04f, n.failure + .065f, time)) : 0;
-            float grip = n.grip * n.load;
-            float spring = Held ? n.spring : (470 - 215 * n.load) / elasticity + 4350 * grip;
+            float spring = Held ? n.spring : Mathf.Lerp(420 / elasticity, n.spring, n.load);
             float travel = n.load * n.travel;
-            float drag = Held ? n.drag : 23 + 7 * n.load + 53 * grip;
+            float drag = Held ? n.drag : Mathf.Lerp(24, n.drag, n.load);
             n.force.x = (pull.x * travel - n.offset.x) * spring - n.velocity.x * drag;
             n.force.y = (pull.y * travel - n.offset.y) * spring - n.velocity.y * drag;
             n.force.z = (pull.z * travel - n.offset.z) * spring - n.velocity.z * drag;
@@ -874,6 +891,14 @@ public sealed class StockingPatch : IDisposable
             n.velocity.x = (next.x - n.offset.x) / Step;
             n.velocity.y = (next.y - n.offset.y) / Step;
             n.velocity.z = (next.z - n.offset.z) / Step;
+            // Return a little normal velocity on first contact. Dissipate
+            // shear at the skin so the fabric doesn't slide or chatter.
+            if (!Held && penetration < 0 && n.load <= 0)
+            {
+                float incoming = Vector3.Dot(n.velocity, n.normal);
+                if (incoming < -.025f)
+                    n.velocity = .64f * n.velocity - .84f * incoming * n.normal;
+            }
             n.offset = next;
         }
     }
@@ -909,7 +934,7 @@ public sealed class StockingPatch : IDisposable
         if (!Active)
             return;
         elapsed += dt;
-        float settleAt = rupturing ? .68f : .42f;
+        float settleAt = rupturing ? .68f : .48f;
         if (!Held && elapsed > settleAt && transferMaxDistance <= .00015f)
         {
             Stop();
@@ -937,8 +962,10 @@ public sealed class StockingPatch : IDisposable
             ref Node n = ref nodes[i];
             if (n.influence <= 0) continue;
             float along = n.along = Vector3.Dot(n.rest - anchor, direction) / radius;
-            float falloff = n.influence * n.influence * (1 + .34f * along);
-            n.travel = Mathf.Lerp(falloff * .62f, 1, n.grip);
+            // Keep displacement continuous from the finger pad into the
+            // shoulder, with extra slack carried ahead of a sideways tug.
+            float falloff = n.influence * (.31f + .53f * n.influence);
+            n.travel = Mathf.Lerp(Mathf.Clamp01(falloff * (1 + .28f * along)), 1, n.grip);
         }
 
         // Keep dragging responsive on slow frames. Release needs the full budget
@@ -973,9 +1000,15 @@ public sealed class StockingPatch : IDisposable
             // Fan the ridges out from the pinch. Gather more material on the slack side.
             float along = n.along;
             float lateral = Vector3.Dot(v, across) / radius;
-            float phase = lateral * 18 / (.52f + Mathf.Abs(along)) + 1.7f * along;
-            float ridges = .5f + .33f * Mathf.Sin(phase) + .17f * Mathf.Sin(1.8f * phase + 1.2f);
-            float fold = ridges * (.003f + .004f * Mathf.Max(0, along)) * Tension * n.influence * (1 - n.grip);
+            float phase = lateral * 15 / (.46f + Mathf.Abs(along)) + 1.65f * along;
+            float ridges = .50f + .36f * Mathf.Sin(phase) + .14f * Mathf.Sin(1.69f * phase + 1.2f);
+            float slack = Mathf.SmoothStep(0, 1, .5f + along);
+            float shoulder = 4 * n.influence * (1 - n.influence);
+            float gathered = shoulder * (1 - n.grip) * Mathf.Min(1, Tension);
+            float fold = (.0017f + .0026f * slack) * gathered * ridges;
+            // Share the actual fold phase with the shader. Courses crowd
+            // together in a trough and open up at the crest.
+            n.crease = (1 - 2 * ridges) * gathered * (.55f + .45f * slack);
             n.position = n.rest + n.offset + n.normal * (.00048f + fold);
         }
 
@@ -1076,6 +1109,7 @@ public sealed class StockingPatch : IDisposable
             vertex.position = n.position;
             vertex.normal = n.renderNormal;
             vertex.color.b = n.extension;
+            vertex.color.a = n.crease;
             moving[i] = vertex;
         }
         mesh.SetVertexBufferData(moving, 0, 0, moving.Count, 0, MeshUpdateFlags.DontRecalculateBounds);

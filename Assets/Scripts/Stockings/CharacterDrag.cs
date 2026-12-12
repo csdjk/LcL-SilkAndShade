@@ -7,7 +7,7 @@ public sealed class CharacterDrag
     readonly CharacterPosePreview posePreview;
     internal readonly StockingLegReaction stockingLegs;
     internal readonly List<Transform> handBones = new List<Transform>();
-    public bool ShowingTPose => posePreview.Showing;
+    public bool ShowingTPose => posePreview != null && posePreview.Showing;
     readonly Dictionary<string, Transform> bones = new Dictionary<string, Transform>();
     readonly Dictionary<Transform, Pose> saved = new Dictionary<Transform, Pose>();
     readonly List<Chain> chains = new List<Chain>();
@@ -20,7 +20,12 @@ public sealed class CharacterDrag
     public bool Held => held;
     StockingSurface.Hit contact;
     public Vector3 Contact => contact.part.Contact(contact.triangle,contact.bary);
-    public bool CanPin => skirt.Held && skirt.Count < 4;
+    public bool CanPin => skirt != null && skirt.Held && skirt.Count < 4;
+    readonly OutfitDynamics outfit;
+    internal float OutfitWind { get; set; }
+    internal bool HasOutfit => outfit != null;
+    internal bool CanGrabOutfit(StockingSurface.Hit hit) => outfit != null && outfit.CanGrab(hit);
+    internal void ResetOutfit() => outfit?.Reset();
 
     sealed class Chain
     {
@@ -29,6 +34,23 @@ public sealed class CharacterDrag
         public float length, limit;
         public bool accessory, initialized;
         public Quaternion previous;
+    }
+
+    // Apply authored Bip secondary motion on top of the actor's idle pose.
+    internal CharacterDrag(Transform actor, Transform[] rig, StockingSurface.Part part)
+    {
+        root = actor;
+        foreach (var bone in rig) if (bone) bones[bone.name] = bone;
+        bones["Hips"] = bones["Bip001 Pelvis"];
+        foreach (var side in new[]{"L","R"})
+        {
+            string prefix = side=="L" ? "Bip001 R " : "Bip001 L ";
+            bones["Thigh"+side]=bones[prefix+"Thigh"];
+            bones["Knee"+side]=bones[prefix+"Calf"];
+            bones["Foot"+side]=bones[prefix+"Foot"];
+        }
+        stockingLegs = new StockingLegReaction(actor,bones);
+        if (part != null) outfit = new OutfitDynamics(root, bones, part);
     }
 
     public CharacterDrag(Transform actor)
@@ -110,6 +132,12 @@ public sealed class CharacterDrag
 
     public void Begin(StockingSurface.Hit hit)
     {
+        if (outfit != null)
+        {
+            held = outfit.Begin(hit);
+            contact = hit;
+            return;
+        }
         if (!CanGrab(hit.region))
             return;
 
@@ -134,6 +162,7 @@ public sealed class CharacterDrag
 
     public void Drag(Vector3 worldDelta)
     {
+        if (outfit != null) { outfit.Drag(worldDelta); return; }
         if (skirt.Held)
         {
             skirt.Drag(worldDelta);
@@ -145,7 +174,7 @@ public sealed class CharacterDrag
 
     public bool Pin()
     {
-        if (!skirt.Pin())
+        if (skirt == null || !skirt.Pin())
             return false;
         held = false;
         return true;
@@ -155,8 +184,9 @@ public sealed class CharacterDrag
     {
         held = false;
         goal = Vector3.zero;
-        ribbons.Release();
-        if (skirt.Held)
+        outfit?.Release();
+        ribbons?.Release();
+        if (skirt != null && skirt.Held)
             skirt.Release();
     }
 
@@ -171,6 +201,12 @@ public sealed class CharacterDrag
     {
         if (ShowingTPose || dt <= 0)
             return;
+        if (skirt == null)
+        {
+            stockingLegs.Apply(this,dt);
+            outfit?.Tick(this, dt, OutfitWind);
+            return;
+        }
         weight = Mathf.MoveTowards(weight, held ? 1 : 0, dt * (held ? 12 : 3.8f));
         delta = Vector3.SmoothDamp(delta, goal, ref velocity, held ? .038f : .16f, 10, dt);
         float spin = lastRotation == default ? 0 : Mathf.DeltaAngle(lastRotation.eulerAngles.y, root.eulerAngles.y);

@@ -1,0 +1,302 @@
+using UnityEngine;
+using UnityEngine.UI;
+
+internal sealed partial class WardrobePanel
+{
+    RectTransform[] sheets;
+    RectTransform openSheet, identity, brand, gesturing, backdrop, dockGlass, navGlass;
+    Text roman, character, glossValue;
+    Image sigil, nameAccent, wordmark;
+    readonly Text[] navText = new Text[4];
+    readonly Image[] tabIcons = new Image[4], chevrons = new Image[4], medallions = new Image[4];
+    bool portraitMode;
+    float margin, safeTop;
+    const float DockHeight = 61, BottomSpace = 102;
+
+    static void Frame(RectTransform rect,float x,float y,float width,float height)
+    {
+        rect.anchoredPosition=new Vector2(x,-y);
+        rect.sizeDelta=new Vector2(width,height);
+    }
+
+    static RectTransform Stretch(RectTransform rect,float inset=0)
+    {
+        rect.anchorMin=Vector2.zero;
+        rect.anchorMax=Vector2.one;
+        rect.offsetMin=Vector2.one*inset;
+        rect.offsetMax=-Vector2.one*inset;
+        return rect;
+    }
+
+    internal static Image Ring(Transform parent,string name,float x,float y,float w,float h,Color tint)
+    {
+        var edge=Fill(Box(parent,name,x,y,w,h),tint);
+        ((AtelierShape)edge).Shape(999,1.4f);
+        edge.raycastTarget=false;
+        return edge;
+    }
+
+    internal static RectTransform GlassCard(RectTransform rect,bool panel=false)
+    {
+        var face=Fill(rect,panel?PanelPaper:Ink);
+        ((AtelierShape)face).Shape(panel?20:999,0,true);
+        var border=Fill(Stretch(Box(rect,"Edge",0,0,0,0)),new Color32(190,140,255,70));
+        ((AtelierShape)border).Shape(panel?20:999,1.05f);
+        border.raycastTarget=false;
+        return rect;
+    }
+
+    internal static Image Star(Transform parent,float x,float y,float size,Color tint) =>
+        Icon(parent,Glyph.Spark,x,y,size,tint);
+
+    void BuildStage()
+    {
+        backdrop=Box(root,"Stage vignette",0,0,0,0);
+        backdrop.gameObject.AddComponent<AtelierShade>().raycastTarget=false;
+        brand=Box(root,"Signature",0,0,264,54);
+        wordmark=Icon(brand,Glyph.Emblem,0,3,46,Accent);
+        Label(Box(brand,"Wordmark",56,0,203,54),"S I L K   &   S H A D E",17,TextAnchor.MiddleLeft);
+        identity=Box(root,"Identity",0,0,310,120);
+        character=Label(Box(identity,"Actor",0,0,302,75),"",54,TextAnchor.MiddleLeft);
+        roman=Label(Box(identity,"Roman",39,76,260,25),"",15,TextAnchor.MiddleLeft);
+        nameAccent=Fill(Box(identity,"Underline",2,87,23,2),Accent,false);
+        nameAccent.raycastTarget=false;
+        sigil=Icon(identity,Glyph.Spark,20,81,14,Accent);
+        identity.gameObject.AddComponent<WardrobeReveal>();
+        SetIdentity("Keqing");
+        gesturing=Box(root,"Pointer guide",0,0,330,38);
+        Icon(gesturing,Glyph.Cursor,0,8,21,Muted);
+        Label(Box(gesturing,"Guide",30,0,280,38),"拖动旋转     /     滚轮缩放",16,TextAnchor.MiddleLeft).color=Muted;
+    }
+
+    void SetIdentity(string id)
+    {
+        string latin;
+        Color tint=CharacterRosterPanel.Theme(id);
+        switch(id)
+        {
+            case "YaeMiko": latin="Y A E   M I K O";break;
+            case "HuangQuan": latin="A C H E R O N";break;
+            case "JinLiu": latin="J I N G L I U";break;
+            default: latin="K E Q I N G";break;
+        }
+        character.text=CharacterRosterPanel.Name(id);
+        roman.text=latin;
+        sigil.color=nameAccent.color=roman.color=wordmark.color=tint;
+        if(identity.gameObject.activeInHierarchy) identity.GetComponent<WardrobeReveal>().Show(true,false);
+        if(poseIcon) poseIcon.sprite=glyphs[(int)(alternate ? (alternate.Idle?Glyph.Pause:Glyph.Play)
+                                                                     : interaction.body.ShowingTPose?Glyph.Play:Glyph.Pose)];
+    }
+
+    void BuildNavigation()
+    {
+        navGlass=GlassCard(Box(navigation,"Collapsed rail",0,0,0,0));
+        string[] keys={"丝袜","内裤","光照","环境"};
+        string[] captions={"丝  袜","内  装","光  照","环  境"};
+        for(int i=0;i<tabs.Length;i++)
+        {
+            var sheet=sheets[i];
+            sheet.gameObject.SetActive(false);
+            var tab=tabs[i]=ButtonAt(navigation,keys[i],0,0,170,54,()=>TogglePanel(sheet),false);
+            ((AtelierShape)tab.image).Shape(999);
+            tab.image.color=Color.clear;
+            var hover=Fill(Stretch(Box(tab.transform,"Hover",0,0,0,0)),new Color32(128,61,226,102));
+            ((AtelierShape)hover).Shape(999);
+            hover.raycastTarget=false;
+            ((ViewerHintButton)tab).BindHighlight(hover);
+            var medallion=medallions[i]=Dot(Box(tab.transform,"Medallion",3,3,40,40),new Color32(76,31,164,153));
+            medallion.raycastTarget=false;
+            Ring(medallion.transform,"Edge",0,0,40,40,new Color32(216,172,255,103));
+            tabIcons[i]=Icon(tab.transform,(Glyph)i,0,0,26,Paper);
+            navText[i]=Label(Box(tab.transform,"Caption",53,0,80,54),captions[i],20,TextAnchor.MiddleLeft);
+            chevrons[i]=Icon(tab.transform,Glyph.Chevron,121,16,14,new Color32(245,235,255,145));
+        }
+    }
+
+    void LayoutNavigation(float width,float height)
+    {
+        bool rail=openSheet && !portraitMode;
+        int count=alternate?3:4;
+        float h=count*55+7;
+        float groupHeight=h+136;
+        float top=Mathf.Max(safeTop, (height-groupHeight)*.47f);
+        brand.gameObject.SetActive(!portraitMode);
+        brand.anchoredPosition=new Vector2(margin,-28);
+        bool showIdentity=!rail && !portraitMode;
+        bool reappear=showIdentity&&!identity.gameObject.activeSelf;
+        identity.gameObject.SetActive(showIdentity);
+        identity.anchoredPosition=new Vector2(margin+6,-top);
+        if(reappear) identity.GetComponent<WardrobeReveal>().Show(true,false);
+        float dockW=Mathf.Min(width-34,count*101+18);
+        if(portraitMode)
+            Frame(navigation,(width-dockW)*.5f,height-94,dockW,76);
+        else if(rail)
+            Frame(navigation,margin,(height-h)*.5f,60,h);
+        else
+            Frame(navigation,margin+3,top+130,146,h);
+        navGlass.gameObject.SetActive(rail || portraitMode);
+        navGlass.sizeDelta=navigation.sizeDelta;
+        int k=0;
+        for(int i=0;i<tabs.Length;i++)
+        {
+            var tab=tabs[i];
+            if(!tab.gameObject.activeSelf)continue;
+            var rect=tab.image.rectTransform;
+            if(portraitMode)
+            {
+                float step=(dockW-16)/count;
+                Frame(rect,8+step*k,6,step-1,64);
+                Frame(tabIcons[i].rectTransform,(step-26)*.5f,6,25,25);
+                Frame(navText[i].rectTransform,0,32,step-1,26);
+                navText[i].fontSize=16;
+                navText[i].alignment=TextAnchor.MiddleCenter;
+            }
+            else
+            {
+                Frame(rect,rail?7:0,8+k*55,rail?46:146,46);
+                Frame(tabIcons[i].rectTransform,12,12,22,22);
+                Frame(navText[i].rectTransform,60,0,74,46);
+                navText[i].fontSize=18;
+                navText[i].alignment=TextAnchor.MiddleLeft;
+            }
+            navText[i].color=openSheet==sheets[i]?ActiveIcon:Paper;
+            navText[i].gameObject.SetActive(!rail);
+            chevrons[i].gameObject.SetActive(!rail&&!portraitMode);
+            medallions[i].gameObject.SetActive(!rail&&!portraitMode);
+            k++;
+        }
+    }
+
+    void Layout()
+    {
+        if(layoutWidth!=Screen.width||layoutHeight!=Screen.height)windowPosition=null;
+        layoutWidth=Screen.width;
+        layoutHeight=Screen.height;
+        float pixels=layoutWidth<layoutHeight
+            ? Mathf.Min(layoutWidth/464f,layoutHeight/735f)
+            : Mathf.Min(Mathf.Clamp(layoutHeight/900f,.70f,1.5f),layoutHeight/544f,layoutWidth/1320f);
+        pixels=Mathf.Max(.1f,pixels);
+        if(tooltip)tooltip.gameObject.SetActive(false);
+        controls.scaleFactor=pixels;
+        float w=layoutWidth/pixels,h=layoutHeight/pixels;
+        portraitMode=w<1030;
+        margin=Mathf.Clamp(w*.034f,28,68);
+        safeTop=h<680?84:110;
+        Frame(backdrop,0,0,w,h);
+        backdrop.GetComponent<AtelierShade>().SetCompact(portraitMode);
+        LayoutNavigation(w,h);
+        LayoutGrid(h);
+        foreach(var sheet in sheets)PositionSheet(sheet);
+        PlaceTools(w,h);
+        roster.Layout(w,portraitMode,h);
+#if UNITY_EDITOR
+        LayoutEditorCreator(w);
+#endif
+        gesturing.anchoredPosition=new Vector2(margin+7,84-h);
+        bottom.anchoredPosition=portraitMode?new Vector2(17,-safeTop):new Vector2(margin,90-h);
+        hint.rectTransform.anchoredPosition=new Vector2(0,portraitMode?-52:48);
+        ((RectTransform)notice.transform.parent).anchoredPosition=new Vector2((w-244)*.5f,170-h);
+    }
+
+    void LayoutGrid(float height)
+    {
+        int columns=portraitMode?4:3;
+        float cardW=(StyleListWidth+10)/columns-10;
+        float stride=portraitMode?91:110;
+        var styles=interaction.wardrobe.styles;
+        int count=0;
+        for(int i=0;i<frames.Length;i++)
+        {
+            bool show=!thighHighOnly||styles[i].HasHem;
+            var tile=frames[i].rectTransform;
+            tile.gameObject.SetActive(show);
+            if(!show)continue;
+            Frame(tile,(count%columns)*(cardW+10),count/columns*stride,cardW,stride-10);
+            float previewH=stride-46;
+            var preview=tile.Find("Preview").GetComponent<RawImage>();
+            Frame(preview.rectTransform,4,4,cardW-8,previewH);
+            if(preview.texture)
+            {
+                float ratio=(cardW-8)*preview.texture.height/(previewH*preview.texture.width);
+                float x=Mathf.Min(1,ratio),y=Mathf.Min(1,1/ratio);
+                preview.uvRect=new Rect((1-x)/2,(1-y)/2,x,y);
+            }
+            var caption=tile.Find("Name").GetComponent<Text>();
+            Frame(caption.rectTransform,3,previewH+4,cardW-6,31);
+            caption.resizeTextForBestFit=true;
+            caption.resizeTextMinSize=12;
+            caption.fontSize=caption.resizeTextMaxSize=portraitMode?15:17;
+            count++;
+        }
+        float gridHeight=Mathf.CeilToInt(count/(float)columns)*stride-10;
+        float space=height-safeTop-BottomSpace-StyleListTop-72;
+        if(portraitMode)space=Mathf.Min(height*.27f,2.6f*stride);
+        float listHeight=Mathf.Clamp(gridHeight,96,Mathf.Min(space,4.35f*stride));
+        float range=styleContent.rect.height-styleViewport.rect.height;
+        float progress=range>0?Mathf.Clamp01(styleContent.anchoredPosition.y/range):0;
+        styleScroll.StopMovement();
+        styleViewport.sizeDelta=new Vector2(StyleListWidth,listHeight);
+        styleContent.sizeDelta=new Vector2(StyleListWidth,Mathf.Max(gridHeight,listHeight));
+        styleContent.anchoredPosition=new Vector2(0,progress*Mathf.Max(0,gridHeight-listHeight));
+        styleScrollRail.sizeDelta=new Vector2(3,listHeight);
+        float footer=StyleListTop+listHeight+10;
+        panel.sizeDelta=new Vector2(WindowWidth,footer+58);
+        glossLabel.anchoredPosition=new Vector2(21,-footer);
+        slider.GetComponent<RectTransform>().anchoredPosition=new Vector2(86,-footer);
+        Select(allStyles,!thighHighOnly);
+        Select(thighStyles,thighHighOnly);
+        float slot=alternate?118:189;
+        Frame(allStyles.image.rectTransform,18,80,slot,34);
+        Frame(thighStyles.image.rectTransform,alternate?143:215,80,slot,34);
+        allStyles.GetComponentInChildren<Text>(true).rectTransform.sizeDelta=new Vector2(slot,34);
+        thighStyles.GetComponentInChildren<Text>(true).rectTransform.sizeDelta=new Vector2(slot,34);
+        UpdateStyleScrollHint();
+    }
+
+    void PositionSheet(RectTransform sheet)
+    {
+        var view=new Vector2(layoutWidth,layoutHeight)/controls.scaleFactor;
+        Vector2 home=portraitMode?new Vector2((view.x-WindowWidth)/2,sheet.rect.height+112-view.y)
+                                 :new Vector2(margin+84,(sheet.rect.height-view.y)*.5f);
+        sheet.anchoredPosition=ClampWindow(sheet,windowPosition??home);
+    }
+
+    void MoveWindow(RectTransform sheet,Vector2 position)
+    {
+        sheet.anchoredPosition=ClampWindow(sheet,position);
+        windowPosition=sheet.anchoredPosition;
+    }
+
+    Vector2 ClampWindow(RectTransform sheet,Vector2 position)
+    {
+        var view=new Vector2(layoutWidth,layoutHeight)/controls.scaleFactor;
+        float x=Mathf.Clamp(position.x,portraitMode?8:margin+80,view.x-WindowWidth-8);
+        float limit=view.y-sheet.rect.height-(portraitMode?106:BottomSpace);
+        return new Vector2(x,-Mathf.Clamp(-position.y,Mathf.Min(safeTop,limit),limit));
+    }
+
+    void PlaceTools(float width,float height)
+    {
+        float length=hidden?ToolSize:3*ToolStep+ToolSize+18;
+        bool aboveDrawer=portraitMode && !hidden && openSheet &&
+            height-openSheet.rect.height-124-length < safeTop;
+        bool vertical=portraitMode&&!hidden&&!aboveDrawer;
+        float w=hidden?ToolSize:vertical?DockHeight:length;
+        float h=hidden?ToolSize:vertical?length:DockHeight;
+        float top=vertical?Mathf.Min(height*.35f, height-120-h):height-h-30;
+        if (aboveDrawer) top=safeTop;
+        if(vertical&&openSheet) top=Mathf.Max(safeTop,Mathf.Min(top,height-124-openSheet.rect.height-h));
+        // A short portrait screen shares the right edge with the web controls.
+        float x = aboveDrawer ? 14 : width-w-(portraitMode?14:margin);
+        Frame(tools,x,top,w,h);
+        dockGlass.gameObject.SetActive(!hidden);
+        dockGlass.sizeDelta=tools.sizeDelta;
+        for(int i=0;i<4;i++)
+        {
+            var b=i==0?poseButton:i==1?resetView:i==2?takePhoto:visibility;
+            b.image.rectTransform.anchoredPosition=hidden?Vector2.zero:
+                new Vector2(vertical?9:9+i*ToolStep,vertical?-9-i*ToolStep:-9);
+        }
+        visibility.image.color=hidden?Ink:Color.clear;
+    }
+}

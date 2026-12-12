@@ -2,6 +2,7 @@ Shader "LcL/ToonBody"
 {
     Properties
     {
+        [HideInInspector] _WardrobePart ("Authored atlas (body, dress, hair)", Float) = 0
         [HideInInspector] _FabricSource ("Fabric source", Float) = 1
         [HideInInspector] _FabricBlend ("Fabric destination", Float) = 0
         [Enum(UnityEngine.Rendering.CullMode)]_CullMode ("CullMode", float) = 2
@@ -249,10 +250,11 @@ Shader "LcL/ToonBody"
                 float3 positionWS : TEXCOORD4;
                 float4 rest : TEXCOORD5;
                 half extension : TEXCOORD6;
-                half3 leg : TEXCOORD7;
+                half4 leg : TEXCOORD7;
             };
 
             CBUFFER_START(UnityPerMaterial)
+                float _WardrobePart;
                 float4 _ElementRimColor;
                 float4 _HitColor;
                 float3 _Color;
@@ -435,10 +437,18 @@ Shader "LcL/ToonBody"
             {
                 float4 rest = input.rest;
                 float2 skinChart = HoseChart(rest);
+                float2 chart = skinChart;
+                // Bend the knit over the instep. The angular leg projection
+                // alone collapses the courses on the flat top of the toes.
+                float foot = _WardrobePart == 1 ? 1-smoothstep(.055,.122,rest.y) : 0;
+                float toe = foot*smoothstep(.042,.086,rest.z);
+                float instep = foot*smoothstep(.0,.047,rest.z);
+                float2 weaveOffset = float2(instep*(.5+3.8*(rest.x-sign(rest.w)*.035)-chart.x),
+                                            -instep*max(0,rest.z-.016));
+                skinChart += weaveOffset;
                 float2 skinDx = ddx(skinChart), skinDy = ddy(skinChart);
                 skinDx.x -= round(skinDx.x);
                 skinDy.x -= round(skinDy.x);
-                float2 chart = skinChart;
                 float hemHeight = _HoseTop, hem = 0, hemAA = 0, gripArc = 0, gather = 0, overlap = 0;
                 if (_Hose.x == 6)
                 {
@@ -459,6 +469,7 @@ Shader "LcL/ToonBody"
                 half4 damage = 0;
                 if (_KnitEnabled > .5)
                     damage = KnitDamage(rest,chart,dxUV,dyUV,hemHeight,overlap,foldLayers);
+                // Damage and contact use the original picking coordinates.
                 float2 repeat = float2(6,15);
                 half4 skinFiber = SAMPLE_TEXTURE2D_GRAD(_FiberTile,sampler_FiberTile,skinChart*repeat,skinDx*repeat,skinDy*repeat);
                 half4 fiber = skinFiber;
@@ -554,17 +565,20 @@ Shader "LcL/ToonBody"
                 if (lifted) ClipKnitTransfer(damage.r,lift);
                 // Ownership is not stretch. Undeformed courses must retain their
                 // density even after the moving surface takes over their drawing.
-                half strain = lifted ? saturate(input.extension*(1+.18*_KnitPull.z)) : 0;
-                half yarnMass = max(.105,1-.88*strain);
+                half strain = lifted ? saturate(input.extension*(1+.10*_KnitPull.z)) : 0;
+                // Keep some yarn visible at the shoulders of a deep pull.
+                half crease = lifted ? input.leg.w : 0;
+                half yarnMass = (1-strain*(.68+.14*strain))*(1+.34*crease);
                 yarnMass *= 1 + strain * (.18*(fiber.b-.5)+.16*(fiber.g-.5));
                 half motif = 0;
                 half covered = 1, foldLight = 0;
                 if (_Hose.x >= 3)
                 {
                     float2 scale = _Hose.x == 5 ? float2(24,64) : float2(6,14);
-                    float2 patternUV = chart * scale;
+                    float2 patternUV = (chart + weaveOffset) * scale;
                     float aa = hemAA;
-                    float2 patternDx = dxUV*scale, patternDy = dyUV*scale;
+                    float2 patternDx = (instep > 0 ? skinDx : dxUV)*scale;
+                    float2 patternDy = (instep > 0 ? skinDy : dyUV)*scale;
                     if (_Hose.x == 6)
                     {
                         covered = smoothstep(-aa,aa,hem);
@@ -604,11 +618,14 @@ Shader "LcL/ToonBody"
                 dye = lerp(dye,_HoseTrim.rgb,decoration);
 
                 // A curved layer presents more overlapping filaments near the silhouette.
-                half path = rsqrt(.085+.915*nv*nv);
+                // A raised fold is seen through both sides of the weave.
+                // Limit edge darkening as the turned layer becomes tangent.
+                half pathFloor = lifted ? .085 + .125*lift : .085;
+                half path = rsqrt(pathFloor + (1-pathFloor)*nv*nv);
                 half denier = _Hose.y;
                 half depth = denier*(.81+.85*denier);
                 if (_Hose.x < .5) depth *= 1.46;
-                depth *= 1+.15*ankle-.105*knee*front-.055*thigh+.04*knit+(.25+.45*strain)*stitch+.10*(fiber.b-.5);
+                depth *= 1+.15*ankle+.09*foot+.17*toe-.105*knee*front-.055*thigh+.04*knit+(.25+.45*strain)*stitch+.10*(fiber.b-.5);
                 depth = lerp(depth,_Hose.x < .5 ? 1.45 : 2.65,decoration);
                 half rim = damage.g*(1-damage.r);
                 // A wider footprint estimates the neighbouring intact yarn that
@@ -660,7 +677,7 @@ Shader "LcL/ToonBody"
                 // remains readable even where the lace mask is fully opaque.
                 glint += glintTint*(.06*weltFace*pow(nh,8)*(.25+.75*key))*sheen*occlusion*_ES_CharacterMainLightBrightness;
                 glint *= _SpecMulti3 * 1.92 * (1-.22*strain)*(1-.44*decoration*(1-.55*weltFace));
-                glint *= (1 + foldLight) * (1-.14*weltUnderside);
+                glint *= (1 + foldLight - .32*crease) * (1-.14*weltUnderside);
                 half contact = (.48*damage.g+.42*damage.r*(1-openAround)+.74*lipShadow)*_HosePressure.y*contactWeight;
                 // Warm transmission near compression, with a cooler reflected
                 // shoulder on the light-facing side of the exposed skin.
@@ -697,7 +714,11 @@ Shader "LcL/ToonBody"
                 half layerScale = rcp(absorption);
                 half3 layerYarn = (yarn+flesh*(1-yarnAlpha)*(tint-tintFloor))*layerScale;
                 half topAlpha = layerAlpha*lift;
-                half baseAlpha = layerAlpha*(1-lift)/max(.002,1-topAlpha);
+                // At oblique angles the projected patch leaves the source
+                // before its neighbouring threads overlap it. Keep some of
+                // the contact shadow in that transition, fading at both ends.
+                half contactLift = lift * (1 - .52*(1-lift)*saturate(_KnitPull.z*1.6));
+                half baseAlpha = layerAlpha*(1-contactLift)/max(.002,1-layerAlpha*contactLift);
                 half fabric = lifted ? 1 : baseAlpha;
                 alpha = lifted ? topAlpha : 1;
                 if (lifted) clip(alpha-.001);
@@ -717,7 +738,7 @@ Shader "LcL/ToonBody"
                 float2 radial = input.rest.xz - float2(sign(input.rest.w)*(.031+.047*input.rest.y),-.013+.05*input.rest.y);
                 radial *= rsqrt(max(dot(radial,radial),.00001));
                 output.leg.xy = smoothstep(-.12,.94,float2(radial.y,-sign(input.rest.w)*radial.x));
-                output.leg.z = relief.w;
+                output.leg.zw = half2(relief.w, input.color.a);
                 output.extension = input.color.b;
                 output.positionWS = positionInputs.positionWS;
                 output.uv.xy = input.uv;
@@ -816,7 +837,11 @@ Shader "LcL/ToonBody"
                 materialIndex = _UseMaterial5 != 0 && lightMap.w >= 0.6 && lightMap.w < 0.8 ? 5.0 : materialIndex;
 
                 bool4 isMaterial = materialIndex == float4(2.0, 3.0, 4.0, 5.0);
-                if (_KnitPull.w > 0.5 && !isMaterial.y) discard;
+                // The second atlas stores exposed skin in band 2, not Keqing's
+                // painted stockings in band 3. Geometry also gates the shared atlas.
+                bool authored = _WardrobePart > .5;
+                bool legBand = authored ? (_WardrobePart == 1 && lightMap.a >= .8) : isMaterial.y;
+                if (_KnitPull.w > 0.5 && !legBand) discard;
                 float3 materialColor = isMaterial.x ? _Color2.xyz : _Color.xyz;
                 materialColor = isMaterial.y ? _Color3.xyz : materialColor;
                 materialColor = isMaterial.z ? _Color4.xyz : materialColor;
@@ -876,8 +901,8 @@ Shader "LcL/ToonBody"
                 float3 finalLightColorMain;
                 float3 finalSpecular;
                 //========================= 区分金属高光和其他高光 ================================
-                bool upperLeg = input.rest.y > .795 && abs(input.rest.w) <= 1.01;
-                bool hosiery = _HoseTop > 0 && (upperLeg || (isMaterial.y && abs(abs(input.rest.w)-1) < .01));
+                bool upperLeg = !authored && input.rest.y > .795 && abs(input.rest.w) <= 1.01;
+                bool hosiery = _HoseTop > 0 && (upperLeg || (legBand && abs(abs(input.rest.w)-1) < .01));
                 half2 fibers = (abs(frac(yarn)-.5)*4-1)*yarnFade;
                 half knit = dot(fibers,half2(.68,.46));
                 UNITY_BRANCH
@@ -996,7 +1021,7 @@ Shader "LcL/ToonBody"
                     // return float4(finalLightColorMain,1);
                     // 计算高光
                     UNITY_BRANCH
-                    if (isMaterial.y)
+                    if (!authored && isMaterial.y)
                     {
                         ShadeStockings(normalizeNormal,input.sheenAxis,input.surfaceData.zw,L,facingNormal,rampX,lightMap.z,
                                        albedoTex.r,knit,finalLightColorMain,finalSpecular);
@@ -1005,11 +1030,34 @@ Shader "LcL/ToonBody"
                     {
                         float shininess = isMaterial.x ? _Shininess2 : (isMaterial.z ? _Shininess4 : _Shininess5);
                         float strength = isMaterial.x ? _SpecMulti2 : (isMaterial.z ? _SpecMulti4 : _SpecMulti5);
+                        if (isMaterial.y) { shininess = _Shininess3; strength = _SpecMulti3; }
                         float specular = pow(NdotH, materialIndex == 1.0 ? _Shininess : shininess);
                         strength = materialIndex == 1.0 ? _SpecMulti : strength;
                         float mask = lightMap.x * step(1.0 - lightMap.z, specular);
                         finalSpecular = mask * specular * strength * _SpecularColor * _ES_CharacterMainLightBrightness;
                     }
+                }
+                if (authored && !hosiery)
+                {
+                    // Keep the painted ramp. Use a short filtered transition
+                    // for the extra light on this atlas, outside the knit pass.
+                    float nl = dot(normalizeNormal,L);
+                    float width = clamp(0.65 * fwidth(nl), .115, .22);
+                    half key = smoothstep(.175-width, .175+width, nl);
+                    half form = smoothstep(.04,.94,abs(facingNormal));
+                    half skin = (_WardrobePart == 1 && isMaterial.x) ? 1 : 0;
+                    half3 shade = lerp(half3(.70,.73,.88),half3(.91,.73,.68),skin);
+                    finalLightColorMain *= lerp(shade,1,.80*key+.20*form);
+                    finalLightColorMain += mainTexColor * half3(.085,.04,.032) * skin * (1-key);
+                    if (_WardrobePart == 3)
+                    {
+                        half3 strand = SafeNormalize(float3(0,1,0)-normalizeNormal*normalizeNormal.y);
+                        half th = dot(strand,H)+.10;
+                        half lobe = pow(saturate(1-th*th),22);
+                        half sheen = lerp(lobe,smoothstep(.48,.69,lobe),.56)*form*key;
+                        finalSpecular = finalSpecular*.80 + half3(.11,.055,.065)*sheen*lightMap.g;
+                    }
+                    finalSpecular *= lerp(.9,.48,skin);
                 }
                 float3 texColor = mainTexColor;
 

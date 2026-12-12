@@ -20,9 +20,16 @@ public sealed class StockingInteraction : IDisposable
     float nextHover, hemPointerSpeed;
     Vector4 hemGrip;
     bool hovering, suppressGlove;
+    bool fabricVisible = true;
 
     internal void CaptureScreenshot() => panel.Capture();
     internal void ToggleInterface() => panel.ToggleVisibility();
+    internal void SetCharacterLoading(bool value) => panel.SetCharacterLoading(value);
+    internal void SetCharacter(string id, StarRailWardrobeActor alternate) => panel.SetCharacter(id, alternate);
+    internal void TickPanel() => panel?.Tick();
+    internal void SetWallpaperPresentation(bool interactive) => panel.SetWallpaperPresentation(interactive);
+    internal void CaptureWallpaperControls(WallpaperSnapshot state) => panel.CaptureWallpaperControls(state);
+    internal void RestoreWallpaperControls(WallpaperSnapshot state) => panel.RestoreWallpaperControls(state);
 
     internal void SuppressGlove(bool value)
     {
@@ -34,17 +41,22 @@ public sealed class StockingInteraction : IDisposable
     public bool Held => hem.Held || patch.Held || body.Held;
 
     public StockingInteraction(Camera camera, Transform actor, CharacterDrag character = null)
+        : this(camera, new StockingSurface(actor), character ?? new CharacterDrag(actor), null)
+    {
+        panel = new WardrobePanel(camera, this, actor.Find("Lining").GetComponent<SkinnedMeshRenderer>());
+    }
+
+    internal StockingInteraction(Camera camera, StockingSurface surface, CharacterDrag character, FabricAudio sharedAudio)
     {
         this.camera = camera;
-        surface = new StockingSurface(actor);
+        this.surface = surface;
         patch = new StockingPatch(surface, damage);
         glove = new PinchGlove();
         yarn = new TornYarn(surface, damage);
-        audio = new FabricAudio(camera);
+        audio = sharedAudio ?? new FabricAudio(camera);
         wardrobe = new Wardrobe(damage, patch);
         hem = new StockingHemDrag(camera, patch, wardrobe, yarn);
-        body = character ?? new CharacterDrag(actor);
-        panel = new WardrobePanel(camera, this, actor.Find("Lining").GetComponent<SkinnedMeshRenderer>());
+        body = character;
     }
 
     internal void ToggleTPose()
@@ -59,7 +71,19 @@ public sealed class StockingInteraction : IDisposable
         wardrobe.Select(index);
         yarn.SetHemCoverage(wardrobe.Current.Top, wardrobe.HemOffsets);
         yarn.Update(0, patch);
-        panel.Refresh();
+        panel?.Refresh();
+    }
+
+    internal void SetFabricVisible(bool visible)
+    {
+        fabricVisible = visible;
+        yarn.SetVisible(visible);
+        if (visible) patch.Sync();
+        else
+        {
+            surface.body.SetHemCoverage(1, default, default, false);
+            surface.body.renderer.SetPropertyBlock(null);
+        }
     }
 
     public void ReleaseAll() => body.skirt.Clear();
@@ -71,7 +95,8 @@ public sealed class StockingInteraction : IDisposable
 
     public bool CanGrab(StockingSurface.Hit hit)
     {
-        return hit.hem || hit.cloth || (!body.ShowingTPose && CharacterDrag.CanGrab(hit.region));
+        return (fabricVisible && (hit.hem || hit.cloth)) || body.CanGrabOutfit(hit)
+            || (body.skirt != null && !body.ShowingTPose && CharacterDrag.CanGrab(hit.region));
     }
 
     public void Pin()
@@ -123,7 +148,7 @@ public sealed class StockingInteraction : IDisposable
         }
         else
         {
-            patch.Stop();
+            if (fabricVisible) patch.Stop();
             body.Begin(hit);
         }
 
@@ -173,6 +198,14 @@ public sealed class StockingInteraction : IDisposable
         // Match the fixed-step solver budget during slow frames and offline capture.
         float frameTime = Time.captureDeltaTime > 0 ? Time.captureDeltaTime : Time.unscaledDeltaTime;
         float dt = Mathf.Min(.05f, frameTime);
+        if (fabricVisible) TickStockings(dt, frameTime);
+        else body.Tick(dt, frameTime);
+        audio.Tick(dt,Held);
+        UpdatePointer(pixel, allowHover, dt);
+    }
+
+    void TickStockings(float dt, float frameTime)
+    {
         hem.Tick(Mathf.Min(.2f, frameTime));
         SyncHem();
         if (hem.Held)
@@ -195,7 +228,7 @@ public sealed class StockingInteraction : IDisposable
                 // The glove already displaced this part of the leg. Only the
                 // remaining screen-plane travel stretches the fabric itself.
                 Vector3 motion = bracing ? Vector3.ProjectOnPlane(patch.Anchor - baseContact, dragPlane.normal) : Vector3.zero;
-                if (patch.Pull(stockingDrag - motion, frameTime))
+                if (patch.Pull(stockingDrag - motion, stockingDrag.magnitude, frameTime))
                 {
                     body.stockingLegs.Release(true);
                     audio.End(true);
@@ -214,9 +247,12 @@ public sealed class StockingInteraction : IDisposable
             }
         }
 
-        audio.Tick(dt,Held);
         yarn.SetHemCoverage(wardrobe.Current.Top, wardrobe.HemOffsets);
         yarn.Update(dt, patch);
+    }
+
+    void UpdatePointer(Vector2 pixel, bool allowHover, float dt)
+    {
         if (suppressGlove || !allowHover || patch.Active || body.Held || hem.Held)
             hovering = false;
         else if (Time.unscaledTime >= nextHover)
@@ -227,7 +263,7 @@ public sealed class StockingInteraction : IDisposable
             nextHover = Time.unscaledTime + .055f;
         }
 
-        panel.Tick();
+        panel?.Tick();
         bool gripping = hem.Held || body.Held || patch.Pinched;
         bool show = !suppressGlove && (gripping || hovering);
         Vector3 pin = hem.Held ? (Vector3)hem.HandPixel : body.Held ? camera.WorldToScreenPoint(body.Contact) :
@@ -241,11 +277,12 @@ public sealed class StockingInteraction : IDisposable
     public void Cancel()
     {
         hem.Release(true);
-        SyncHem();
+        if (fabricVisible) SyncHem();
         body.BeforeAnimation();
         body.stockingLegs.Clear();
         body.Release();
-        patch.Stop();
+        body.ResetOutfit();
+        if (fabricVisible) patch.Stop();
         glove.Hide();
         audio.Cancel();
         hovering = false;
@@ -258,7 +295,7 @@ public sealed class StockingInteraction : IDisposable
         damage.Undo();
         yarn.Update(0, patch);
         patch.Sync();
-        panel.Tick();
+        panel?.Tick();
     }
 
     public void Repair()
@@ -267,7 +304,7 @@ public sealed class StockingInteraction : IDisposable
         damage.Repair();
         yarn.Update(0, patch);
         patch.Sync();
-        panel.Tick();
+        panel?.Tick();
     }
 
     public void Dispose()
@@ -279,7 +316,6 @@ public sealed class StockingInteraction : IDisposable
         damage.Dispose();
         glove.Dispose();
         body.BeforeAnimation();
-        panel.Dispose();
-        audio.Dispose();
+        if (panel != null) { panel.Dispose(); audio.Dispose(); }
     }
 }

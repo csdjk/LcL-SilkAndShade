@@ -247,6 +247,8 @@ internal sealed class TornYarn : IDisposable
     }
 #endif
 
+    internal void SetVisible(bool visible) => owner.SetActive(visible);
+
     Piece CreatePiece()
     {
         var child = new GameObject("Opening") { layer = owner.layer };

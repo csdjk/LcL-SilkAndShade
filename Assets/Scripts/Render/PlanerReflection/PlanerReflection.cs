@@ -38,6 +38,10 @@ namespace UnityEngine.Rendering.Universal
             public readonly Camera camera;
             public readonly UniversalAdditionalCameraData data;
             public RenderTexture texture;
+            public bool cached;
+            public float lastRender;
+            public Matrix4x4 sourceView,sourceProjection,reflectionVP;
+            public float cachedBlur;
 
             public View()
             {
@@ -56,6 +60,7 @@ namespace UnityEngine.Rendering.Universal
                 if (texture && texture.width == width && texture.height == height && texture.IsCreated())
                     return;
 
+                cached=false;
                 camera.targetTexture = null;
                 CoreUtils.Destroy(texture);
                 texture = new RenderTexture(width, height, 24, RenderTextureFormat.RGB111110Float)
@@ -82,6 +87,11 @@ namespace UnityEngine.Rendering.Universal
             }
         }
 
+        // Default is the original full-quality browser/editor path.
+        // A native wallpaper session opts into a reduced reflection budget.
+        internal static int WallpaperMaxSize { get; set; } = 0;
+        internal static float WallpaperReflectionInterval { get; set; } = 0;
+        internal static int WallpaperReflectionFrames { get; private set; }
         readonly Dictionary<Camera, View> views = new Dictionary<Camera, View>();
         readonly List<Camera> expired = new List<Camera>();
 
@@ -120,7 +130,8 @@ namespace UnityEngine.Rendering.Universal
             }
 
             float scale = UniversalRenderPipeline.asset.renderScale / (1 + (int)settings.resolutionMultiplier);
-            float fit = Mathf.Min(scale, 2048f / Mathf.Max(2, Mathf.Max(source.pixelWidth, source.pixelHeight)));
+            float cap = WallpaperMaxSize > 0 ? WallpaperMaxSize : 2048f;
+            float fit = Mathf.Min(scale, cap / Mathf.Max(2, Mathf.Max(source.pixelWidth, source.pixelHeight)));
             view.Resize(Mathf.Max(2, Mathf.RoundToInt(source.pixelWidth * fit)),
                         Mathf.Max(2, Mathf.RoundToInt(source.pixelHeight * fit)));
             return view;
@@ -152,6 +163,16 @@ namespace UnityEngine.Rendering.Universal
                 }
 
                 View view = GetView(source);
+                if(WallpaperReflectionInterval>0 && view.cached &&
+                    view.sourceView==source.worldToCameraMatrix &&
+                    view.sourceProjection==source.projectionMatrix &&
+                    Mathf.Approximately(view.cachedBlur,settings.blur) &&
+                    Time.realtimeSinceStartup-view.lastRender<WallpaperReflectionInterval)
+                {
+                    Bind(cmd,view.texture,view.reflectionVP);
+                    context.ExecuteCommandBuffer(cmd);
+                    return;
+                }
                 Camera mirror = view.camera;
                 view.data.SetRenderer(rendererIndex);
                 view.data.renderShadows = settings.shadows;
@@ -186,21 +207,30 @@ namespace UnityEngine.Rendering.Universal
                     GL.invertCulling = inverted;
                 }
 
-                // Order mip generation and binding with this camera's draws.
-                // The CPU projection maps the reflected plane to Unity texture UVs.
                 var texture = view.texture;
-                if (settings.blur > 0)
-                    cmd.GenerateMips(texture);
-                cmd.SetGlobalTexture(TextureId, texture);
-                cmd.SetGlobalMatrix(ProjectionId, mirror.projectionMatrix * mirror.worldToCameraMatrix);
-                cmd.SetGlobalVector(FilterId, new Vector4(1f / texture.width, 1f / texture.height,
-                    settings.blur * texture.height / 900f, texture.mipmapCount - 1));
+                if (settings.blur > 0) cmd.GenerateMips(texture);
+                view.reflectionVP=mirror.projectionMatrix*mirror.worldToCameraMatrix;
+                view.sourceView=source.worldToCameraMatrix;
+                view.sourceProjection=source.projectionMatrix;
+                view.cachedBlur=settings.blur;
+                view.lastRender=Time.realtimeSinceStartup;
+                view.cached=true;
+                if(WallpaperMaxSize>0) WallpaperReflectionFrames++;
+                Bind(cmd,texture,view.reflectionVP);
                 context.ExecuteCommandBuffer(cmd);
             }
             finally
             {
                 CommandBufferPool.Release(cmd);
             }
+        }
+
+        void Bind(CommandBuffer cmd,RenderTexture texture,Matrix4x4 projection)
+        {
+            cmd.SetGlobalTexture(TextureId,texture);
+            cmd.SetGlobalMatrix(ProjectionId,projection);
+            cmd.SetGlobalVector(FilterId,new Vector4(1f/texture.width,1f/texture.height,
+                settings.blur*texture.height/900f,texture.mipmapCount-1));
         }
 
         static Matrix4x4 ReflectionMatrix(Vector3 normal, Vector3 point)
