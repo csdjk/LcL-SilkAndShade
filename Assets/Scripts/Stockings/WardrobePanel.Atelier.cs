@@ -27,6 +27,15 @@ internal sealed partial class WardrobePanel
     const int TabCount = 4;
     readonly Text[] navText = new Text[TabCount];
     readonly Image[] tabIcons = new Image[TabCount], chevrons = new Image[TabCount], medallions = new Image[TabCount];
+    Toggle rainToggle;
+    Image rainTrack, rainKnob;
+    Text rainLabel;
+    RectTransform rainSheet, rainSettings;
+    Image rainArrow;
+    readonly Slider[] rainControls = new Slider[6];
+    float rainRate = 1, rainOffset;
+    static readonly int RainDrops = Shader.PropertyToID("_RainDrops");
+    static readonly int RainSurface = Shader.PropertyToID("_RainSurface");
     bool portraitMode;
     float margin, safeTop;
     const float DockHeight = 61, BottomSpace = 102;
@@ -129,12 +138,79 @@ internal sealed partial class WardrobePanel
             navText[i]=Label(Box(tab.transform,"Caption",53,0,80,54),captions[i],20,TextAnchor.MiddleLeft);
             chevrons[i]=Icon(tab.transform,Glyph.Chevron,121,16,14,new Color32(245,235,255,145));
         }
+
+        var row = Box(navigation, "雨滴", 0, 0, 146, 46);
+        var hit = Fill(row, Color.clear, false);
+        rainToggle = row.gameObject.AddComponent<Toggle>();
+        rainToggle.targetGraphic = hit;
+        rainToggle.transition = Selectable.Transition.None;
+        rainToggle.navigation = new Navigation { mode = Navigation.Mode.None };
+        rainTrack = Dot(Box(row, "Track", 3, 11, 40, 24), Surface);
+        Ring(rainTrack.transform, "Edge", 0, 0, 40, 24, new Color32(221, 208, 255, 160));
+        rainKnob = Dot(Box(rainTrack.transform, "Knob", 3, 3, 18, 18), Muted);
+        rainSettings = Box(row,"Settings",48,0,98,46);
+        var settings=AddButton(Fill(rainSettings,Color.clear,false),()=>TogglePanel(rainSheet));
+        ToolHint(settings,()=>"雨滴设置");
+        rainArrow = Icon(rainSettings,Glyph.Chevron,73,16,14,new Color32(245,235,255,160));
+        rainLabel = Label(Box(rainSettings, "Caption", 12, 0, 60, 46), "雨 滴", 18, TextAnchor.MiddleLeft);
+        rainToggle.SetIsOnWithoutNotify(false);
+        rainToggle.onValueChanged.AddListener(ApplyRain);
+        ApplyRain(false);
+    }
+
+    void BuildRainSettings()
+    {
+        rainSheet = Sheet("Rain",398);
+        Heading(rainSheet,"雨滴设置");
+        string[] labels={"雨滴密度","雨滴大小","流动速度","水痕长度","湿润程度","高光强度"};
+        for(int i=0;i<labels.Length;i++)
+        {
+            float y=72+44*i;
+            Label(Box(rainSheet,labels[i]+" label",22,y,100,44),labels[i],18,TextAnchor.MiddleLeft);
+            var value=Label(Box(rainSheet,labels[i]+" value",337,y,61,44),"100%",17,TextAnchor.MiddleRight);
+            value.color=ActiveIcon;
+            var control=rainControls[i]=Track(rainSheet,labels[i],122,y,216,44);
+            control.minValue=i==1 ? 50 : 0;
+            control.maxValue=i==1 ? 150 : 200;
+            control.wholeNumbers=true;
+            control.SetValueWithoutNotify(100);
+            control.onValueChanged.AddListener(v=>{
+                value.text=v+"%";
+                ApplyRainSettings();
+            });
+        }
+        ButtonAt(rainSheet,"恢复默认",22,344,378,38,()=>{
+            foreach(var control in rainControls) control.value=100;
+        });
+        ApplyRainSettings();
+        rainSheet.gameObject.SetActive(false);
+    }
+
+    void ApplyRainSettings()
+    {
+        float Factor(int i) => rainControls[i].value*.01f;
+        float speed=Factor(2);
+        // Keep every lane at its current phase when changing speed or pausing.
+        rainOffset+=(rainRate-speed)*Time.time;
+        rainRate=speed;
+        float density=Factor(0)-1;
+        Shader.SetGlobalVector(RainDrops,new Vector4(density*(density<0 ? 1 : .6f),Factor(1),speed,rainOffset));
+        Shader.SetGlobalVector(RainSurface,new Vector4(Factor(3),Factor(4),Factor(5),0));
+    }
+
+    void ApplyRain(bool on)
+    {
+        Shader.SetGlobalFloat(RainAmount, on && !exhibit ? 1 : 0);
+        rainTrack.color = on ? ActiveSurface : Ink;
+        rainKnob.rectTransform.anchoredPosition = new Vector2(on ? 19 : 3, -3);
+        rainKnob.color = on ? Accent : Muted;
+        rainLabel.color = on ? ActiveIcon : Paper;
     }
 
     void LayoutNavigation(float width,float height)
     {
         bool rail=openSheet && !portraitMode;
-        int count=0;
+        int count=rainToggle.gameObject.activeSelf ? 1 : 0;
         foreach (var tab in tabs) if (tab.gameObject.activeSelf) count++;
         float h=count*55+7;
         float groupHeight=h+136;
@@ -184,6 +260,20 @@ internal sealed partial class WardrobePanel
             medallions[i].gameObject.SetActive(!rail&&!portraitMode);
             k++;
         }
+        if (!rainToggle.gameObject.activeSelf) return;
+
+        var row = (RectTransform)rainToggle.transform;
+        bool stacked = portraitMode || rail;
+        float slot = (dockW-16)/count;
+        float rowWidth = portraitMode ? slot-1 : rail ? 46 : 146;
+        Frame(row, portraitMode ? 8+slot*k : rail ? 7 : 0, portraitMode ? 6 : 8+k*55, rowWidth, portraitMode ? 64 : 46);
+        Frame(rainTrack.rectTransform, stacked ? (rowWidth-40)*.5f : 3, portraitMode ? 6 : rail ? 1 : 11, 40, 24);
+        Frame(rainSettings,stacked ? 0 : 48,portraitMode ? 30 : rail ? 25 : 0,
+              stacked ? rowWidth : 98,portraitMode ? 34 : rail ? 24 : 46);
+        Frame(rainLabel.rectTransform,stacked ? 0 : 12,0,stacked ? rowWidth : 60,rainSettings.rect.height);
+        rainArrow.gameObject.SetActive(!stacked);
+        rainLabel.alignment = stacked ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft;
+        rainLabel.fontSize = portraitMode ? 16 : rail ? 14 : 18;
     }
 
     void Layout()
@@ -206,6 +296,7 @@ internal sealed partial class WardrobePanel
         LayoutNavigation(w,h);
         LayoutGrid(h);
         foreach(var sheet in sheets)PositionSheet(sheet);
+        PositionSheet(rainSheet);
         PlaceTools(w,h);
         roster.Layout(w,portraitMode,h);
 #if UNITY_EDITOR

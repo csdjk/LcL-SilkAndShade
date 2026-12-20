@@ -14,7 +14,7 @@ internal sealed class WallpaperSnapshot
     public float gloss;
     public Vector3 cameraPosition, focus;
     public Quaternion cameraRotation, actorRotation;
-    public float lightTime, lightDirection, floorBlur, music, effects, wind;
+    public float lightTime, lightDirection, floorBlur, music, effects, wind, rain;
     public bool bloom, outline, rim, lockLight, idle = true;
 }
 

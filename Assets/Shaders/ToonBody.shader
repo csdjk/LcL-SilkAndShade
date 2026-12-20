@@ -216,6 +216,7 @@ Shader "LcL/ToonBody"
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
+            #include "Assets/Shaders/Libs/WardrobeRain.hlsl"
 
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS_CASCADE
@@ -782,6 +783,30 @@ Shader "LcL/ToonBody"
                 diffuseOut = lerp(flesh,layerYarn,fabric);
                 specOut = glint*layerScale*fabric;
                 albedo.rgb = lerp(skin,dye,fabric);
+                UNITY_BRANCH if (_WardrobeRain > 0)
+                {
+                    KnitRain rain = RainOnKnit(chart, sign(rest.w), max(abs(dxUV),abs(dyUV)),
+                                                half3(side, along, nh));
+                    // Attenuate only diffuse light crossing the weave. Preserve
+                    // skin in open areas, coverage, and the original yarn glint.
+                    half cloth = saturate(fabric * 2.65);
+                    half warm = saturate((dye.r - dye.b) * 2.6);
+                    half uptake = (.23 - .024*pale - .016*warm) * rain.moisture;
+                    diffuseOut *= 1 - cloth * uptake;
+
+                    // Reuse the existing anisotropic weave lobe. Reserve the
+                    // sharper, angle-dependent response for local surface water.
+                    half film = cloth * rain.film * (.32 + .68 * sheen);
+                    half grazing = 1 - nv;
+                    half fresnel = .022 + .22 * grazing * grazing * grazing * grazing;
+                    half filmLight = film * (fresnel + (.078 - .046*rough) * nap);
+                    half light = (.48 + .52*key) * occlusion * _ES_CharacterMainLightBrightness;
+                    half3 waterTint = lerp(glintTint, half3(1,.94,.90), warm * .6);
+                    specOut *= 1 + cloth * rain.moisture * .14;
+                    specOut += waterTint * filmLight * light;
+                    diffuseOut *= 1 - rain.shadow;
+                    specOut = specOut * (1 - rain.shadow) + half3(.94,.98,1) * rain.reflection * light;
+                }
             }
 
             Varyings vert(Attributes input)

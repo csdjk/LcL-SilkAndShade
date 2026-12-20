@@ -21,6 +21,7 @@ internal sealed partial class WardrobePanel : IDisposable
     readonly ScrollRect styleScroll;
     readonly Button allStyles, thighStyles, originalStyle;
     readonly RectTransform navigation, windRow;
+    static readonly int RainAmount = Shader.PropertyToID("_WardrobeRain");
     readonly CharacterRosterPanel roster;
     StarRailWardrobeActor alternate;
     ShowcaseActor exhibit;
@@ -233,7 +234,7 @@ internal sealed partial class WardrobePanel : IDisposable
         var header = Box(sheet,"Drag header",0,0,WindowWidth-70,65);
         Fill(header,Color.clear,false);
         header.gameObject.AddComponent<ViewerWindowDrag>().Bind(sheet,root,MoveWindow);
-        var icon = sheet == panel ? Glyph.Stocking : sheet == briefs ? Glyph.Hanger : sheet == lighting ? Glyph.Sun : Glyph.Wind;
+        var icon = sheet == panel ? Glyph.Stocking : sheet == briefs ? Glyph.Hanger : sheet == lighting ? Glyph.Sun : sheet == rainSheet ? Glyph.Spark : Glyph.Wind;
         Icon(sheet,icon,22,22,25,Accent);
         Icon(sheet,Glyph.Grip,310,24,21,new Color32(217,205,229,154));
         var close=Orb(sheet,"关闭",Glyph.Close,362,16,35,()=>TogglePanel(sheet));
@@ -309,9 +310,10 @@ internal sealed partial class WardrobePanel : IDisposable
 
     void TogglePanel(RectTransform selected)
     {
-        if (exhibit && (selected == panel || selected == briefs)) return;
+        if (exhibit && (selected == panel || selected == briefs || selected == rainSheet)) return;
         openSheet = openSheet == selected ? null : selected;
         Layout();
+        rainSheet.GetComponent<WardrobeReveal>().Show(openSheet == rainSheet, portraitMode);
         for(int i=0; i<sheets.Length; i++)
         {
             var sheet = sheets[i];
@@ -494,6 +496,7 @@ internal sealed partial class WardrobePanel : IDisposable
         sheets = new[]{panel,briefs,lighting,ambience};
         navigation = Box(root,"Navigation",0,0,180,254);
         BuildNavigation();
+        BuildRainSettings();
 
         BuildBriefs(lining);
         BuildLighting(oldLighting.transform, reflection);
@@ -663,7 +666,8 @@ internal sealed partial class WardrobePanel : IDisposable
         exhibit = display;
         if (exhibit)
         {
-            if (openSheet == briefs || openSheet == panel) openSheet = null;
+            if (openSheet == briefs || openSheet == panel || openSheet == rainSheet) openSheet = null;
+            rainSheet.gameObject.SetActive(false);
             panel.gameObject.SetActive(false);
             briefs.gameObject.SetActive(false);
             for (int i = 0; i < 2; i++)
@@ -680,6 +684,8 @@ internal sealed partial class WardrobePanel : IDisposable
         SetIdentity(id);
         bool wind = !exhibit && (!actor || actor.Stockings?.body.HasOutfit == true);
         windRow.gameObject.SetActive(wind);
+        rainToggle.gameObject.SetActive(!exhibit);
+        ApplyRain(rainToggle.isOn);
         ambience.sizeDelta = new Vector2(WindowWidth, wind ? 282 : 217);
         originalStyle.gameObject.SetActive(actor);
         roster.SetSelected(id);
@@ -731,6 +737,7 @@ internal sealed partial class WardrobePanel : IDisposable
         state.music = interaction.audio.Music;
         state.effects = interaction.audio.Effects;
         state.wind = interaction.body.skirt.Wind;
+        state.rain = rainToggle.isOn ? 1 : 0;
         state.bloom = SavedToggle("Bloom");
         state.outline = SavedToggle("Outline");
         state.rim = SavedToggle("Rim");
@@ -746,6 +753,7 @@ internal sealed partial class WardrobePanel : IDisposable
         RestoreSlider(ambience,"背景音乐 level",state.music);
         RestoreSlider(ambience,"织物音效 level",state.effects);
         RestoreSlider(windRow,"微风 level",state.wind);
+        rainToggle.isOn = state.rain > 0;
         RestoreToggle("Bloom","泛光",state.bloom);
         RestoreToggle("Outline","描边",state.outline);
         RestoreToggle("Rim","边缘光",state.rim);
@@ -869,6 +877,7 @@ internal sealed partial class WardrobePanel : IDisposable
             ViewerFrostFeature.Viewer = null;
             ViewerFrostFeature.Overlay = null;
         }
+        Shader.SetGlobalFloat(RainAmount, 0);
         roster?.Dispose();
         if (controls) UnityEngine.Object.Destroy(controls.gameObject);
         if (glass) UnityEngine.Object.Destroy(glass);
