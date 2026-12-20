@@ -93,6 +93,11 @@ mergeInto(LibraryManager.library, {
       if (url) setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
     }
   },
+  LcLViewerLanguage: function (code, copy) {
+    document.documentElement.lang = UTF8ToString(code);
+    if (window.viewerCreatorLinks && window.viewerCreatorLinks.setLanguage)
+      window.viewerCreatorLinks.setLanguage(JSON.parse(UTF8ToString(copy)));
+  },
   LcLCreatorLinksVisible: function (visible) {
     if (window.viewerCreatorLinks) window.viewerCreatorLinks.setVisible(visible !== 0);
   },

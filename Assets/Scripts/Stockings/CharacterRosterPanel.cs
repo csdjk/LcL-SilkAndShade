@@ -54,7 +54,7 @@ internal sealed class CharacterRosterPanel : IDisposable
                 portrait.raycastTarget=false;
                 portrait.preserveAspect=true;
             }
-            else WardrobePanel.Label(face,label,12);
+            else owner.Label(face,label,12);
             var glow=WardrobePanel.Dot(WardrobePanel.Box(tile,"Star inset",36,36,19,19),new Color32(41,31,61,255));
             glow.raycastTarget=false;
             WardrobePanel.Star(glow.transform,1.5f,1.5f,16,Theme(ids[i]));
@@ -64,11 +64,11 @@ internal sealed class CharacterRosterPanel : IDisposable
         var loading=WardrobePanel.Box(root,"Loading character",0,77,132,32);
         WardrobePanel.Plate(loading);
         loading.GetComponent<Image>().raycastTarget=false;
-        status=WardrobePanel.Label(WardrobePanel.Box(loading,"Text",0,0,132,32),"加载角色…",16);
+        status=owner.Label(WardrobePanel.Box(loading,"Text",0,0,132,32),"加载角色…",16);
         SetSelected("Keqing");
     }
 
-    internal static string Name(string id)=>id=="HuangQuan"?"黄泉":id=="JinLiu"?"镜流":id=="Keqing"?"刻晴":id=="YaeMiko"?"八重神子":id;
+    internal static string Name(string id)=>id=="Furina"?"芙宁娜":id=="HuangQuan"?"黄泉":id=="JinLiu"?"镜流":id=="Keqing"?"刻晴":id=="YaeMiko"?"八重神子":id=="Raiden"?"雷电将军":id;
     internal static Color Theme(string id)
     {
         switch(id)

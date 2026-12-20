@@ -85,15 +85,16 @@ internal sealed partial class WardrobePanel
         Label(Box(brand,"Wordmark",56,0,203,54),"S I L K   &   S H A D E",17,TextAnchor.MiddleLeft);
         identity=Box(root,"Identity",0,0,310,120);
         character=Label(Box(identity,"Actor",0,0,302,75),"",54,TextAnchor.MiddleLeft);
+        Fit(character,54);
         roman=Label(Box(identity,"Roman",39,76,260,25),"",15,TextAnchor.MiddleLeft);
         nameAccent=Fill(Box(identity,"Underline",2,87,23,2),Accent,false);
         nameAccent.raycastTarget=false;
         sigil=Icon(identity,Glyph.Spark,20,81,14,Accent);
         identity.gameObject.AddComponent<WardrobeReveal>();
         SetIdentity("Keqing");
-        gesturing=Box(root,"Pointer guide",0,0,330,38);
+        gesturing=Box(root,"Pointer guide",0,0,450,38);
         Icon(gesturing,Glyph.Cursor,0,8,21,Muted);
-        Label(Box(gesturing,"Guide",30,0,280,38),"拖动旋转     /     滚轮缩放",16,TextAnchor.MiddleLeft).color=Muted;
+        Label(Box(gesturing,"Guide",30,0,420,38),"拖动旋转     /     滚轮缩放",16,TextAnchor.MiddleLeft).color=Muted;
     }
 
     void SetIdentity(string id)
@@ -102,12 +103,15 @@ internal sealed partial class WardrobePanel
         Color tint=CharacterRosterPanel.Theme(id);
         switch(id)
         {
+            case "Furina": latin="F U R I N A";break;
+            case "Raiden": latin="R A I D E N   S H O G U N";break;
             case "YaeMiko": latin="Y A E   M I K O";break;
             case "HuangQuan": latin="A C H E R O N";break;
             case "JinLiu": latin="J I N G L I U";break;
             default: latin=exhibit ? id.ToUpperInvariant() : "K E Q I N G";break;
         }
-        character.text=exhibit ? exhibit.Label : CharacterRosterPanel.Name(id);
+        actorLabel=exhibit ? exhibit.Label : CharacterRosterPanel.Name(id);
+        character.text=T(actorLabel);
         roman.text=latin;
         sigil.color=nameAccent.color=roman.color=wordmark.color=tint;
         if(identity.gameObject.activeInHierarchy) identity.GetComponent<WardrobeReveal>().Show(true,false);
@@ -243,15 +247,15 @@ internal sealed partial class WardrobePanel
                 Frame(rect,8+step*k,6,step-1,64);
                 Frame(tabIcons[i].rectTransform,(step-26)*.5f,6,25,25);
                 Frame(navText[i].rectTransform,0,32,step-1,26);
-                navText[i].fontSize=16;
+                Fit(navText[i],16);
                 navText[i].alignment=TextAnchor.MiddleCenter;
             }
             else
             {
                 Frame(rect,rail?7:0,8+k*55,rail?46:146,46);
                 Frame(tabIcons[i].rectTransform,12,12,22,22);
-                Frame(navText[i].rectTransform,60,0,74,46);
-                navText[i].fontSize=18;
+                Frame(navText[i].rectTransform,51,0,69,46);
+                Fit(navText[i],18);
                 navText[i].alignment=TextAnchor.MiddleLeft;
             }
             navText[i].color=openSheet==sheets[i]?ActiveIcon:Paper;
@@ -273,7 +277,7 @@ internal sealed partial class WardrobePanel
         Frame(rainLabel.rectTransform,stacked ? 0 : 12,0,stacked ? rowWidth : 60,rainSettings.rect.height);
         rainArrow.gameObject.SetActive(!stacked);
         rainLabel.alignment = stacked ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft;
-        rainLabel.fontSize = portraitMode ? 16 : rail ? 14 : 18;
+        Fit(rainLabel, portraitMode ? 16 : rail ? 14 : 18);
     }
 
     void Layout()
@@ -294,6 +298,7 @@ internal sealed partial class WardrobePanel
         Frame(backdrop,0,0,w,h);
         backdrop.GetComponent<AtelierShade>().SetCompact(portraitMode);
         LayoutNavigation(w,h);
+        LayoutLanguageMenu(w,h);
         LayoutGrid(h);
         foreach(var sheet in sheets)PositionSheet(sheet);
         PositionSheet(rainSheet);

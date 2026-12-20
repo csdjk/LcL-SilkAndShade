@@ -18,7 +18,7 @@ function configureViewer(config, container) {
         meta.content = "width=device-width, initial-scale=1, user-scalable=no";
         document.head.appendChild(meta);
         container.className = "unity-mobile";
-        document.querySelector("#viewer-camera-guide").textContent = "单指横滑空白处转动角色，双指同向滑动环绕，捏合缩放。双击空白处复位。";
+        container.dataset.touchControls = "true";
         bindTouch(container.querySelector("canvas"));
         // Budget the backing buffer, leaving CSS layout and touch coordinates to Unity.
         const low = navigator.deviceMemory <= 4 || navigator.hardwareConcurrency <= 4;
@@ -380,7 +380,7 @@ async function startViewer(canvas, config, loaderUrl, scene, actors, details) {
             // Unity's default banner covers the very portraits needed for retry.
             const message = document.createElement("div");
             message.role = "status";
-            message.textContent = "角色加载失败，请再次点击头像重试。";
+            message.textContent = window.viewerCreatorLinks.actorError();
             message.style.cssText = "position:absolute;left:50%;bottom:15%;transform:translateX(-50%);width:max-content;max-width:80%;padding:10px 16px;border-radius:18px;color:white;background:#211538ed;font-size:14px;pointer-events:none";
             canvas.parentElement.appendChild(message);
             actorError = message;

@@ -82,11 +82,16 @@ internal sealed partial class WardrobePanel : IDisposable
         if (image is AtelierShape shape) shape.Select(selected);
     }
 
-    internal static Text Label(RectTransform rect, string value, int size = 19, TextAnchor align = TextAnchor.MiddleCenter)
+    internal Text Label(RectTransform rect, string value, int size = 19, TextAnchor align = TextAnchor.MiddleCenter)
     {
         var label = rect.gameObject.AddComponent<Text>();
         label.font = uiFont;
-        label.text = value;
+        label.text = T(value);
+        if (language.HasTranslation(value))
+        {
+            languageChanged += () => label.text = T(value);
+            Fit(label, size);
+        }
         label.fontSize = size;
         label.alignment = align;
         label.color = TextInk;
@@ -104,7 +109,7 @@ internal sealed partial class WardrobePanel : IDisposable
         return button;
     }
 
-    static Button ButtonAt(Transform parent, string name, float x, float y, float w, float h, Action click, bool showLabel = true)
+    Button ButtonAt(Transform parent, string name, float x, float y, float w, float h, Action click, bool showLabel = true)
     {
         var rect = Box(parent, name, x, y, w, h);
         var button = AddButton(Fill(rect, Surface), click);
@@ -199,7 +204,7 @@ internal sealed partial class WardrobePanel : IDisposable
     {
         if (!tooltip) return;
         hintAnchor = anchor;
-        tooltipText.text = text;
+        tooltipText.text = T(text);
         float scale = controls.scaleFactor;
         Vector2 viewport = new Vector2(Screen.width, Screen.height) / scale;
         Vector2 center = RectTransformUtility.WorldToScreenPoint(null, anchor.TransformPoint(anchor.rect.center)) / scale;
@@ -287,7 +292,7 @@ internal sealed partial class WardrobePanel : IDisposable
         var toggle = ButtonAt(parent, name + " toggle", 351, y + 6, 46, 42,
             () => control.value = control.value > 0 ? 0 : saved, false);
         var state = Icon(toggle.transform, on, 12, 10, 22, Paper);
-        ToolHint(toggle, () => (control.value > 0 ? "关闭" : "恢复") + name);
+        ToolHint(toggle, () => string.Format(T(control.value > 0 ? "关闭{0}" : "恢复{0}"), T(name)));
         void UpdateLevel(float value)
         {
             if (value > 0) saved = value;
@@ -380,7 +385,7 @@ internal sealed partial class WardrobePanel : IDisposable
                 SetIconState(button, image, enabled);
             }
             button.onClick.AddListener(() => Sync(old.isOn));
-            ToolHint(button, () => label + (old.isOn ? "  开" : "  关"));
+            ToolHint(button, () => T(label) + "  " + T(old.isOn ? "开" : "关"));
             Sync(old.isOn);
         }
         CopyToggle("泛光", "Bloom", Glyph.Bloom, 18);
@@ -406,6 +411,9 @@ internal sealed partial class WardrobePanel : IDisposable
         int style = 0, shade = 0;
         Heading(briefs, "内装");
         var colorName = Label(Box(briefs,"Color",20,215,380,42),"",18,TextAnchor.MiddleLeft);
+
+        void UpdateColorName() => colorName.text = T("选色") + "    " + T(Shades[shade]);
+        languageChanged += UpdateColorName;
 
         void Apply()
         {
@@ -438,7 +446,7 @@ internal sealed partial class WardrobePanel : IDisposable
             block.SetVector("_BriefColor",color.linear);
             block.SetVector("_TrimColor",trim.linear);
             lining.SetPropertyBlock(block);
-            colorName.text = "选色    " + Shades[shade];
+            UpdateColorName();
             for (int i=0;i<styles.Length;i++)
                 Select(styles[i], i == style);
             for (int i=0;i<swatches.Length;i++)
@@ -525,9 +533,13 @@ internal sealed partial class WardrobePanel : IDisposable
         });
         originalStyle.gameObject.SetActive(false);
         foreach (var tab in new[] { allStyles, thighStyles, originalStyle })
-            tab.GetComponentInChildren<Text>(true).fontSize = 17;
-        allStyles.GetComponentInChildren<Text>(true).text = "全部 " + frames.Length;
-        thighStyles.GetComponentInChildren<Text>(true).text = "过膝 " + hemCount;
+            Fit(tab.GetComponentInChildren<Text>(true), 17);
+        languageChanged += () =>
+        {
+            allStyles.GetComponentInChildren<Text>(true).text = T("全部") + " " + frames.Length;
+            thighStyles.GetComponentInChildren<Text>(true).text = T("过膝") + " " + hemCount;
+        };
+        Fit(title, 22);
         thighStyles.interactable = hemCount > 0;
 
         styleViewport = Box(panel, "Styles viewport", 18, StyleListTop, StyleListWidth, 320);
@@ -630,13 +642,15 @@ internal sealed partial class WardrobePanel : IDisposable
         Plate(note);
         note.GetComponent<Image>().raycastTarget = false;
         notice = Label(Box(note, "Message", 0, 0, 244, 46), "", 22);
+        Fit(notice, 22);
         notice.color = Paper;
         note.gameObject.SetActive(false);
         roster = new CharacterRosterPanel(this, root, viewer);
 #if UNITY_EDITOR
         BuildEditorCreator();
 #endif
-        Refresh();
+        BuildLanguageMenu();
+        ApplyLanguage();
         Tick();
     }
 
@@ -645,10 +659,11 @@ internal sealed partial class WardrobePanel : IDisposable
         screenshot.Save(controls, alternate && alternate.Stockings != null ? alternate.Stockings : interaction, saved =>
         {
 #if UNITY_WEBGL && !UNITY_EDITOR
-            notice.text = saved ? "已发起下载" : "截图失败";
+            noticeKey = saved ? "已发起下载" : "截图失败";
 #else
-            notice.text = saved ? "截图已保存" : "截图失败";
+            noticeKey = saved ? "截图已保存" : "截图失败";
 #endif
+            notice.text = T(noticeKey);
             noticeUntil = Time.unscaledTime + 2.7f;
         });
     }
@@ -763,6 +778,7 @@ internal sealed partial class WardrobePanel : IDisposable
 
     public void ToggleVisibility()
     {
+        CloseLanguageMenu();
         hidden = !hidden;
 #if UNITY_WEBGL && !UNITY_EDITOR
         LcLCreatorLinksVisible(hidden ? 0 : 1);
@@ -781,7 +797,7 @@ internal sealed partial class WardrobePanel : IDisposable
     {
         var w = interaction.wardrobe;
         int index = alternate ? alternate.StyleIndex : w.Index;
-        title.text = "丝袜    " + (index >= 0 ? w.styles[index].title : "原始服装");
+        title.text = T("丝袜") + "    " + T(index >= 0 ? w.styles[index].title : "原始服装");
         slider.SetValueWithoutNotify(alternate ? alternate.Gloss : w.Gloss);
         slider.interactable = index >= 0;
         glossValue.text = index < 0 ? "-" : Mathf.RoundToInt(slider.value*100)+"%";
@@ -850,7 +866,7 @@ internal sealed partial class WardrobePanel : IDisposable
         var skirt = interaction.body.skirt;
         unpin.gameObject.SetActive(!alternate && !interaction.body.ShowingTPose && skirt.Count > 0);
         ((RectTransform)unpin.transform).anchoredPosition = new Vector2(damaged ? 2 * ToolStep : 0, 0);
-        string instruction = alternate ? "" : interaction.body.CanPin ? "按 F 固定裙摆" : skirt.Held ? "请先解开一个固定点" : "";
+        string instruction = alternate ? "" : interaction.body.CanPin ? T("按 F 固定裙摆") : skirt.Held ? T("请先解开一个固定点") : "";
         if (hint.text != instruction) hint.text = instruction;
         hint.gameObject.SetActive(instruction.Length > 0);
         gesturing.gameObject.SetActive(!portraitMode && !damaged && !unpin.gameObject.activeSelf && instruction.Length==0);

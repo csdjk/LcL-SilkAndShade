@@ -10,6 +10,14 @@
 
 运行时，角色列表会自动添加该节点。此模式只提供观察、光照、环境、截图和可用的待机控制。不要挂载 `StarRailWardrobeActor`，也无需烘焙织物数据。使用 `-executeMethod AtelierViewerSmoke.RunShowcase` 可在编辑器中用临时几何体检查菜单隔离和角色切换，测试不会保存场景。
 
+### 界面语言
+
+点击左上角的 **文A**，可选择简体中文、繁體中文、English、日本語、한국어、Français、Deutsch、Español、Português 或 Русский。葡萄牙语使用巴西常用表达。初次打开时跟随系统语言，未支持的语言使用英语。手动选择后，当前设备通过 Unity PlayerPrefs 的 `SilkAndShade.Language` 记住语言代码。WebGL 加载页使用同名的本地存储项。
+
+[ViewerLanguage](../Assets/Scripts/Stockings/ViewerLanguage.cs) 用简体中文原文查找译文。新增语言时同步扩展语言代码、自称、系统语言映射及每行译文。角色显示名和款式标题保留原值，在显示时翻译。不要修改控件的对象名或存档中的款式名。动态文案在 [语言菜单](../Assets/Scripts/Stockings/WardrobePanel.Language.cs) 的 `ApplyLanguage` 或 `languageChanged` 回调里更新。
+
+本地工程的 `Assets/Resources/Stockings/KeqingUI.ttf` 是字体子集，新增文案要检查字形覆盖。网页模板的 `creator-links.js` 接收 Unity 传来的译文，启动提示及触屏指引使用模板中的 `webCopy`。验证时检查窄屏菜单、打开面板后切换语言、刷新保留选择，以及网页操作指南。
+
 ### WebGL 预览与构建
 
 在 **Tools → Silk and Shade** 选择 **Build local showcase WebGL**，输出到 `Build/ShowcaseWeb`。公开试玩选择 **Build Pages showcase WebGL**，输出到 `Build/StockingsWeb`，随后按试玩页发布流程封装。两个入口都不改写 `Main.unity`。
