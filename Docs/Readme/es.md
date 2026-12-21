@@ -4,12 +4,19 @@
 
 Esta demo de Unity URP combina personajes de estilo animado con una simulación de tela en tiempo real. Arrastra hacia abajo el borde de una media y fíjate en cómo se pliega el estampado con la tela.
 
-**[Probar la demo WebGL](https://csdjk.github.io/LcLGenshinImpact/viewer/)** · [Fondo de Windows (x64)](https://github.com/csdjk/LcL-SilkAndShade/releases/latest) · [Descargar el vídeo (MP4, 25.8 s)](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)
+**[Probar la demo WebGL](https://csdjk.github.io/LcLGenshinImpact/viewer/)** · [Fondo de Windows (x64)](https://github.com/csdjk/LcL-SilkAndShade/releases/latest)
 
-<p>
-  <img width="49%" src="../../Docs/Demo/overview.jpg" alt="Personaje de cuerpo entero y vestuario">
-  <img width="49%" src="../../Docs/Demo/presets.jpg" alt="Medias de rejilla seleccionadas en el vestuario">
-</p>
+**Shogun Raiden** · 0:33
+
+https://github.com/user-attachments/assets/1ebe75af-dc74-4901-ae2e-7ad2a309cf39
+
+**Yae Miko** · 0:05
+
+https://github.com/user-attachments/assets/a7537c81-d9e7-43bf-84f6-8a7476256769
+
+**Keching** · 0:26 · [Descargar el vídeo (MP4)](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)
+
+https://github.com/user-attachments/assets/b28c2343-26a4-40f8-928a-6ecaea6086d0
 
 ## Prueba la demo en el navegador
 
@@ -20,9 +27,12 @@ Usa los retratos de la parte superior para elegir entre Keching, Yae Miko, Shogu
 - **Tela y movimiento** La fuerza y la dirección del tirón cambian la forma del desgarro. Tira de las puntas del pelo, las mangas o los pendientes de Yae Miko y suéltalos para ver cómo vuelven a su sitio.
 
 <details>
-<summary>Ver el vídeo y los primeros planos de la tela</summary>
+<summary>Ver capturas de pantalla y primeros planos de la tela</summary>
 
-https://github.com/user-attachments/assets/b28c2343-26a4-40f8-928a-6ecaea6086d0
+<p>
+  <img width="49%" src="../../Docs/Demo/overview.jpg" alt="Personaje de cuerpo entero y vestuario">
+  <img width="49%" src="../../Docs/Demo/presets.jpg" alt="Medias de rejilla seleccionadas en el vestuario">
+</p>
 
 <p>
   <img width="49%" src="../../Docs/Demo/stretch.jpg" alt="Desgarro al estirar la tela">

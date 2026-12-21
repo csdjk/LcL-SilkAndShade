@@ -4,12 +4,19 @@
 
 Esta demonstração em Unity URP combina personagens estilizados e simulação de tecido em tempo real. Arraste a borda da meia para baixo e veja como a estampa acompanha as dobras do tecido.
 
-**[Testar no navegador](https://csdjk.github.io/LcLGenshinImpact/viewer/)** · [Papel de parede para Windows (x64)](https://github.com/csdjk/LcL-SilkAndShade/releases/latest) · [Baixar vídeo (MP4, 25.8 s)](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)
+**[Testar no navegador](https://csdjk.github.io/LcLGenshinImpact/viewer/)** · [Papel de parede para Windows (x64)](https://github.com/csdjk/LcL-SilkAndShade/releases/latest)
 
-<p>
-  <img width="49%" src="../../Docs/Demo/overview.jpg" alt="Personagem de corpo inteiro e guarda-roupa">
-  <img width="49%" src="../../Docs/Demo/presets.jpg" alt="Meia arrastão selecionada no guarda-roupa">
-</p>
+**Shogun Raiden** · 0:33
+
+https://github.com/user-attachments/assets/1ebe75af-dc74-4901-ae2e-7ad2a309cf39
+
+**Yae Miko** · 0:05
+
+https://github.com/user-attachments/assets/a7537c81-d9e7-43bf-84f6-8a7476256769
+
+**Keqing** · 0:26 · [Baixar vídeo (MP4)](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)
+
+https://github.com/user-attachments/assets/b28c2343-26a4-40f8-928a-6ecaea6086d0
 
 ## O que experimentar no navegador
 
@@ -20,9 +27,12 @@ Use os retratos no topo da tela para escolher entre Keqing, Yae Miko, Shogun Rai
 - **Tecido e movimento** A força e a direção do puxão mudam o formato do rasgo. Puxe as pontas do cabelo, as mangas ou os brincos da Yae Miko e solte para ver como voltam à posição inicial.
 
 <details>
-<summary>Ver o vídeo e os detalhes do tecido</summary>
+<summary>Ver capturas de tela e detalhes do tecido</summary>
 
-https://github.com/user-attachments/assets/b28c2343-26a4-40f8-928a-6ecaea6086d0
+<p>
+  <img width="49%" src="../../Docs/Demo/overview.jpg" alt="Personagem de corpo inteiro e guarda-roupa">
+  <img width="49%" src="../../Docs/Demo/presets.jpg" alt="Meia arrastão selecionada no guarda-roupa">
+</p>
 
 <p>
   <img width="49%" src="../../Docs/Demo/stretch.jpg" alt="Rasgo no tecido esticado">

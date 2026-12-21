@@ -4,12 +4,19 @@
 
 A Unity URP demo of stylized character rendering and real-time fabric interaction. Pull down the cuff of a stocking to see how the pattern follows each fold.
 
-**[Try the WebGL demo](https://csdjk.github.io/LcLGenshinImpact/viewer/)** · [Windows wallpaper (x64)](https://github.com/csdjk/LcL-SilkAndShade/releases/latest) · [Download video (MP4, 25.8 s)](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)
+**[Try the WebGL demo](https://csdjk.github.io/LcLGenshinImpact/viewer/)** · [Windows wallpaper (x64)](https://github.com/csdjk/LcL-SilkAndShade/releases/latest)
 
-<p>
-  <img width="49%" src="Docs/Demo/overview.jpg" alt="Character and wardrobe controls">
-  <img width="49%" src="Docs/Demo/presets.jpg" alt="Fishnet material selected in the wardrobe">
-</p>
+**Raiden Shogun** · 0:33
+
+https://github.com/user-attachments/assets/1ebe75af-dc74-4901-ae2e-7ad2a309cf39
+
+**Yae Miko** · 0:05
+
+https://github.com/user-attachments/assets/a7537c81-d9e7-43bf-84f6-8a7476256769
+
+**Keqing** · 0:26 · [Download video (MP4)](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)
+
+https://github.com/user-attachments/assets/b28c2343-26a4-40f8-928a-6ecaea6086d0
 
 ## Try it in the browser
 
@@ -20,9 +27,12 @@ Use the portraits to switch between Keqing, Yae Miko, Raiden Shogun, Furina, Ach
 - **Fabric and motion** Vary the force and direction of a pull to change the shape of a tear. Tug Yae Miko’s hair, sleeves or earrings and release to see them spring back.
 
 <details>
-<summary>Watch the demo and inspect the fabric up close</summary>
+<summary>Screenshots and fabric details</summary>
 
-https://github.com/user-attachments/assets/b28c2343-26a4-40f8-928a-6ecaea6086d0
+<p>
+  <img width="49%" src="Docs/Demo/overview.jpg" alt="Character and wardrobe controls">
+  <img width="49%" src="Docs/Demo/presets.jpg" alt="Fishnet material selected in the wardrobe">
+</p>
 
 <p>
   <img width="49%" src="Docs/Demo/stretch.jpg" alt="A tear forming as the fabric stretches">

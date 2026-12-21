@@ -4,12 +4,19 @@
 
 Демо на Unity URP показывает стилизованный рендеринг персонажей и симуляцию ткани в реальном времени. Потяните край чулка вниз и посмотрите, как узор повторяет складки ткани.
 
-**[Запустить демо WebGL](https://csdjk.github.io/LcLGenshinImpact/viewer/)** · [Обои для Windows (x64)](https://github.com/csdjk/LcL-SilkAndShade/releases/latest) · [Скачать видео (MP4, 25.8 s)](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)
+**[Запустить демо WebGL](https://csdjk.github.io/LcLGenshinImpact/viewer/)** · [Обои для Windows (x64)](https://github.com/csdjk/LcL-SilkAndShade/releases/latest)
 
-<p>
-  <img width="49%" src="../../Docs/Demo/overview.jpg" alt="Персонаж в полный рост и меню гардероба">
-  <img width="49%" src="../../Docs/Demo/presets.jpg" alt="Сетчатый узор в гардеробе">
-</p>
+**Сёгун Райдэн** · 0:33
+
+https://github.com/user-attachments/assets/1ebe75af-dc74-4901-ae2e-7ad2a309cf39
+
+**Яэ Мико** · 0:05
+
+https://github.com/user-attachments/assets/a7537c81-d9e7-43bf-84f6-8a7476256769
+
+**Кэ Цин** · 0:26 · [Скачать видео (MP4)](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)
+
+https://github.com/user-attachments/assets/b28c2343-26a4-40f8-928a-6ecaea6086d0
 
 ## Что попробовать в браузере
 
@@ -20,9 +27,12 @@
 - **Ткань и движение** Форма разрыва зависит от силы и направления натяжения. Потяните за прядь волос, рукав или серьгу Яэ Мико и отпустите, чтобы увидеть, как они возвращаются на место.
 
 <details>
-<summary>Посмотреть видео и ткань крупным планом</summary>
+<summary>Скриншоты и крупные планы ткани</summary>
 
-https://github.com/user-attachments/assets/b28c2343-26a4-40f8-928a-6ecaea6086d0
+<p>
+  <img width="49%" src="../../Docs/Demo/overview.jpg" alt="Персонаж в полный рост и меню гардероба">
+  <img width="49%" src="../../Docs/Demo/presets.jpg" alt="Сетчатый узор в гардеробе">
+</p>
 
 <p>
   <img width="49%" src="../../Docs/Demo/stretch.jpg" alt="Разрыв при растяжении ткани">

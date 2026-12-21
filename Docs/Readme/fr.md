@@ -4,12 +4,19 @@
 
 Cette démo Unity URP associe rendu stylisé des personnages et simulation textile en temps réel. Faites glisser la bordure du bas vers la cheville et observez le motif suivre les plis du tissu.
 
-**[Lancer la démo WebGL](https://csdjk.github.io/LcLGenshinImpact/viewer/)** · [Fond d’écran Windows (x64)](https://github.com/csdjk/LcL-SilkAndShade/releases/latest) · [Télécharger la vidéo (MP4, 25.8 s)](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)
+**[Lancer la démo WebGL](https://csdjk.github.io/LcLGenshinImpact/viewer/)** · [Fond d’écran Windows (x64)](https://github.com/csdjk/LcL-SilkAndShade/releases/latest)
 
-<p>
-  <img width="49%" src="../../Docs/Demo/overview.jpg" alt="Personnage en pied et garde-robe">
-  <img width="49%" src="../../Docs/Demo/presets.jpg" alt="Maille résille sélectionnée dans la garde-robe">
-</p>
+**Shogun Raiden** · 0:33
+
+https://github.com/user-attachments/assets/1ebe75af-dc74-4901-ae2e-7ad2a309cf39
+
+**Yae Miko** · 0:05
+
+https://github.com/user-attachments/assets/a7537c81-d9e7-43bf-84f6-8a7476256769
+
+**Keqing** · 0:26 · [Télécharger la vidéo (MP4)](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)
+
+https://github.com/user-attachments/assets/b28c2343-26a4-40f8-928a-6ecaea6086d0
 
 ## Dans le navigateur
 
@@ -20,9 +27,12 @@ Les portraits en haut de l’écran permettent de choisir entre Keqing, Yae Miko
 - **Tissu et accessoires** La force et la direction de la traction modifient la forme de la déchirure. Tirez sur une mèche, une manche ou une boucle d’oreille de Yae Miko, puis relâchez pour voir le mouvement de retour.
 
 <details>
-<summary>Voir la vidéo et les gros plans du tissu</summary>
+<summary>Voir les captures d’écran et les gros plans du tissu</summary>
 
-https://github.com/user-attachments/assets/b28c2343-26a4-40f8-928a-6ecaea6086d0
+<p>
+  <img width="49%" src="../../Docs/Demo/overview.jpg" alt="Personnage en pied et garde-robe">
+  <img width="49%" src="../../Docs/Demo/presets.jpg" alt="Maille résille sélectionnée dans la garde-robe">
+</p>
 
 <p>
   <img width="49%" src="../../Docs/Demo/stretch.jpg" alt="Déchirure du tissu sous tension">

@@ -4,12 +4,19 @@
 
 Unity URP로 구현한 카툰 렌더링과 실시간 천 시뮬레이션을 체험할 수 있습니다. 스타킹 윗단을 아래로 당기면 주름을 따라 무늬가 접히는 모습을 볼 수 있습니다.
 
-**[웹에서 체험하기](https://csdjk.github.io/LcLGenshinImpact/viewer/)** · [Windows 라이브 배경 화면(x64)](https://github.com/csdjk/LcL-SilkAndShade/releases/latest) · [시연 영상 다운로드 (MP4, 25.8 s)](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)
+**[웹에서 체험하기](https://csdjk.github.io/LcLGenshinImpact/viewer/)** · [Windows 라이브 배경 화면(x64)](https://github.com/csdjk/LcL-SilkAndShade/releases/latest)
 
-<p>
-  <img width="49%" src="../../Docs/Demo/overview.jpg" alt="캐릭터 전신과 옷장 화면">
-  <img width="49%" src="../../Docs/Demo/presets.jpg" alt="옷장에서 그물 무늬를 선택한 모습">
-</p>
+**라이덴 쇼군** · 0:33
+
+https://github.com/user-attachments/assets/1ebe75af-dc74-4901-ae2e-7ad2a309cf39
+
+**야에 미코** · 0:05
+
+https://github.com/user-attachments/assets/a7537c81-d9e7-43bf-84f6-8a7476256769
+
+**각청** · 0:26 · [시연 영상 다운로드 (MP4)](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)
+
+https://github.com/user-attachments/assets/b28c2343-26a4-40f8-928a-6ecaea6086d0
 
 ## 웹에서 체험하기
 
@@ -20,9 +27,12 @@ Unity URP로 구현한 카툰 렌더링과 실시간 천 시뮬레이션을 체�
 - **천과 장식의 움직임** 당기는 힘과 방향에 따라 천이 찢어지는 모양이 달라집니다. 야에 미코의 머리끝이나 소매, 귀걸이를 당겼다가 놓으면 흔들리며 제자리로 돌아옵니다.
 
 <details>
-<summary>시연 영상과 원단 확대 이미지 보기</summary>
+<summary>스크린샷과 원단 확대 이미지 보기</summary>
 
-https://github.com/user-attachments/assets/b28c2343-26a4-40f8-928a-6ecaea6086d0
+<p>
+  <img width="49%" src="../../Docs/Demo/overview.jpg" alt="캐릭터 전신과 옷장 화면">
+  <img width="49%" src="../../Docs/Demo/presets.jpg" alt="옷장에서 그물 무늬를 선택한 모습">
+</p>
 
 <p>
   <img width="49%" src="../../Docs/Demo/stretch.jpg" alt="천을 당겼을 때 생기는 찢어진 부분">

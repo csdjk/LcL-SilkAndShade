@@ -4,12 +4,19 @@
 
 用 Unity URP 演示风格化角色渲染与实时织物交互。试着往下拖动袜口，看看条纹怎样随着布料折叠。
 
-**[在线试玩](https://csdjk.github.io/LcLGenshinImpact/viewer/)** · [Windows 交互壁纸（x64）](https://github.com/csdjk/LcL-SilkAndShade/releases/latest) · [下载演示视频 (MP4, 25.8 s)](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)
+**[在线试玩](https://csdjk.github.io/LcLGenshinImpact/viewer/)** · [Windows 交互壁纸（x64）](https://github.com/csdjk/LcL-SilkAndShade/releases/latest)
 
-<p>
-  <img width="49%" src="../../Docs/Demo/overview.jpg" alt="角色全身与衣橱界面">
-  <img width="49%" src="../../Docs/Demo/presets.jpg" alt="衣橱中的网纹材质">
-</p>
+**雷电将军** · 0:33
+
+https://github.com/user-attachments/assets/1ebe75af-dc74-4901-ae2e-7ad2a309cf39
+
+**八重神子** · 0:05
+
+https://github.com/user-attachments/assets/a7537c81-d9e7-43bf-84f6-8a7476256769
+
+**刻晴** · 0:26 · [下载演示视频 (MP4)](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)
+
+https://github.com/user-attachments/assets/b28c2343-26a4-40f8-928a-6ecaea6086d0
 
 ## 在网页里试一试
 
@@ -20,9 +27,12 @@
 - **织物与回弹** 从不同方向拉伸布料，改变力度，观察破口形状的变化。试着拉动八重神子的发梢、衣袖或耳坠，再松手看它们回弹。
 
 <details>
-<summary>查看演示录屏和织物特写</summary>
+<summary>查看界面截图和织物特写</summary>
 
-https://github.com/user-attachments/assets/b28c2343-26a4-40f8-928a-6ecaea6086d0
+<p>
+  <img width="49%" src="../../Docs/Demo/overview.jpg" alt="角色全身与衣橱界面">
+  <img width="49%" src="../../Docs/Demo/presets.jpg" alt="衣橱中的网纹材质">
+</p>
 
 <p>
   <img width="49%" src="../../Docs/Demo/stretch.jpg" alt="拉伸面料后形成的不规则破口">

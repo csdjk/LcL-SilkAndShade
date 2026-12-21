@@ -4,12 +4,19 @@
 
 Diese Unity-URP-Demo zeigt stilisierte Figuren und interaktiven Stoff in Echtzeit. Zieh den Strumpfrand nach unten und beobachte, wie sich das Muster mit dem Stoff in Falten legt.
 
-**[WebGL-Demo starten](https://csdjk.github.io/LcLGenshinImpact/viewer/)** · [Windows-Hintergrund (x64)](https://github.com/csdjk/LcL-SilkAndShade/releases/latest) · [Video herunterladen (MP4, 25.8 s)](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)
+**[WebGL-Demo starten](https://csdjk.github.io/LcLGenshinImpact/viewer/)** · [Windows-Hintergrund (x64)](https://github.com/csdjk/LcL-SilkAndShade/releases/latest)
 
-<p>
-  <img width="49%" src="../../Docs/Demo/overview.jpg" alt="Figur in voller Größe mit Garderobe">
-  <img width="49%" src="../../Docs/Demo/presets.jpg" alt="Netzstrümpfe in der Garderobe">
-</p>
+**Shougun Raiden** · 0:33
+
+https://github.com/user-attachments/assets/1ebe75af-dc74-4901-ae2e-7ad2a309cf39
+
+**Yae Miko** · 0:05
+
+https://github.com/user-attachments/assets/a7537c81-d9e7-43bf-84f6-8a7476256769
+
+**Keqing** · 0:26 · [Video herunterladen (MP4)](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)
+
+https://github.com/user-attachments/assets/b28c2343-26a4-40f8-928a-6ecaea6086d0
 
 ## Im Browser ausprobieren
 
@@ -20,9 +27,12 @@ Diese Unity-URP-Demo zeigt stilisierte Figuren und interaktiven Stoff in Echtzei
 - **Stoff und Bewegung** Zugkraft und Zugrichtung bestimmen die Form des Risses. Zieh an Yae Mikos Haarspitzen, Ärmeln oder Ohrringen und lass los, um zu sehen, wie sie zurückschwingen.
 
 <details>
-<summary>Video und Nahaufnahmen des Stoffs ansehen</summary>
+<summary>Screenshots und Nahaufnahmen des Stoffs ansehen</summary>
 
-https://github.com/user-attachments/assets/b28c2343-26a4-40f8-928a-6ecaea6086d0
+<p>
+  <img width="49%" src="../../Docs/Demo/overview.jpg" alt="Figur in voller Größe mit Garderobe">
+  <img width="49%" src="../../Docs/Demo/presets.jpg" alt="Netzstrümpfe in der Garderobe">
+</p>
 
 <p>
   <img width="49%" src="../../Docs/Demo/stretch.jpg" alt="Riss im gedehnten Stoff">

@@ -4,12 +4,19 @@
 
 Unity URP でキャラクターのトゥーン表現とリアルタイムの布の動きを試せるデモです。ストッキングの履き口を引き下げて、しわに沿って模様が折り重なる様子を見てみてください。
 
-**[ブラウザで試す](https://csdjk.github.io/LcLGenshinImpact/viewer/)** · [Windows 用の動く壁紙（x64）](https://github.com/csdjk/LcL-SilkAndShade/releases/latest) · [デモ動画をダウンロード (MP4, 25.8 s)](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)
+**[ブラウザで試す](https://csdjk.github.io/LcLGenshinImpact/viewer/)** · [Windows 用の動く壁紙（x64）](https://github.com/csdjk/LcL-SilkAndShade/releases/latest)
 
-<p>
-  <img width="49%" src="../../Docs/Demo/overview.jpg" alt="キャラクターの全身と衣装メニュー">
-  <img width="49%" src="../../Docs/Demo/presets.jpg" alt="網目柄を選んだ状態">
-</p>
+**雷電将軍** · 0:33
+
+https://github.com/user-attachments/assets/1ebe75af-dc74-4901-ae2e-7ad2a309cf39
+
+**八重神子** · 0:05
+
+https://github.com/user-attachments/assets/a7537c81-d9e7-43bf-84f6-8a7476256769
+
+**刻晴** · 0:26 · [デモ動画をダウンロード (MP4)](https://raw.githubusercontent.com/csdjk/LcL-SilkAndShade/main/Docs/Demo/demo.mp4)
+
+https://github.com/user-attachments/assets/b28c2343-26a4-40f8-928a-6ecaea6086d0
 
 ## ブラウザでの操作
 
@@ -20,9 +27,12 @@ Unity URP でキャラクターのトゥーン表現とリアルタイムの布�
 - **布と装飾の動き** 引っ張る強さや方向によって布の裂け方が変わります。八重神子の毛先や袖、耳飾りを引っ張ってから離すと、揺れながら元に戻ります。
 
 <details>
-<summary>デモ動画と生地の拡大画像を見る</summary>
+<summary>スクリーンショットと生地の拡大画像を見る</summary>
 
-https://github.com/user-attachments/assets/b28c2343-26a4-40f8-928a-6ecaea6086d0
+<p>
+  <img width="49%" src="../../Docs/Demo/overview.jpg" alt="キャラクターの全身と衣装メニュー">
+  <img width="49%" src="../../Docs/Demo/presets.jpg" alt="網目柄を選んだ状態">
+</p>
 
 <p>
   <img width="49%" src="../../Docs/Demo/stretch.jpg" alt="生地を引っ張ったときの裂け目">
