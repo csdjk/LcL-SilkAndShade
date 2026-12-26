@@ -10,10 +10,12 @@ public sealed class ViewerFrostFeature : ScriptableRendererFeature
     [SerializeField] Shader blurShader;
     Material blurMaterial;
     FrostPass pass;
+    RimDepthInput rimDepth;
 
     public override void Create()
     {
         Dispose(false);
+        rimDepth = new RimDepthInput();
         if (!blurShader) return;
         blurMaterial = CoreUtils.CreateEngineMaterial(blurShader);
         pass = new FrostPass(blurMaterial)
@@ -24,7 +26,9 @@ public sealed class ViewerFrostFeature : ScriptableRendererFeature
 
     public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData data)
     {
-        if (data.cameraData.camera != Viewer || !Overlay || !Overlay.isActiveAndEnabled) return;
+        if (data.cameraData.camera != Viewer) return;
+        if (Shader.IsKeywordEnabled(GlobalKeyword.RIM_LIGHT)) renderer.EnqueuePass(rimDepth);
+        if (!Overlay || !Overlay.isActiveAndEnabled) return;
         if (pass == null) throw new System.InvalidOperationException("Viewer frosted glass shader is missing.");
         renderer.EnqueuePass(pass);
     }
@@ -35,6 +39,19 @@ public sealed class ViewerFrostFeature : ScriptableRendererFeature
         pass = null;
         CoreUtils.Destroy(blurMaterial);
         blurMaterial = null;
+    }
+
+    // The viewer's opaque character shaders read depth for rim lighting.
+    // A late depth copy can still hold the previous camera's silhouette.
+    // Declaring this input makes URP schedule its own depth prepass once.
+    sealed class RimDepthInput : ScriptableRenderPass
+    {
+        public RimDepthInput()
+        {
+            renderPassEvent = RenderPassEvent.BeforeRenderingOpaques;
+            ConfigureInput(ScriptableRenderPassInput.Depth);
+        }
+        public override void Execute(ScriptableRenderContext context, ref RenderingData data) { }
     }
 
     sealed class FrostPass : ScriptableRenderPass

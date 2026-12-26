@@ -134,7 +134,8 @@ public static class StockingContactSmoke
         try
         {
             var patch = Field<StockingPatch>(cloth, "patch");
-            var surface = Field<StockingSurface>(cloth, "surface");
+            // Probe the surface the fold moves against, including fitted garments.
+            var surface = Field<StockingSurface>(patch, "surface");
             void Step(Vector2 pointer)
             {
                 if (actor) actor.Tick(Dt);
@@ -409,11 +410,11 @@ public static class StockingContactSmoke
         var screen = RenderTexture.GetTemporary(960, 720, 24);
         var sampler = UnityEngine.Profiling.CustomSampler.Create("Knit relief view", true);
         var recorder = sampler.GetRecorder();
-        var surface = Field<StockingSurface>(cloth, "surface");
+        var patch = Field<StockingPatch>(cloth, "patch");
+        var surface = Field<StockingSurface>(patch, "surface");
         var skin = surface.body.renderer;
         var materials = skin.sharedMaterials;
         var original = materials[surface.materialIndex];
-        var patch = Field<StockingPatch>(cloth, "patch");
         var baseline = Environment.GetEnvironmentVariable("KNIT_REFERENCE");
         Shader referenceShader = null;
         Material reference = null;

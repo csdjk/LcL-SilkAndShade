@@ -17,13 +17,13 @@ public class LcLAssetProcessor : AssetPostprocessor
             return;
         }
         var fileName = Path.GetFileNameWithoutExtension(path);
-        if (path.StartsWith("Assets/AssetsRaw/YaeMiko/"))
+        if (path.StartsWith("Assets/AssetsRaw/YaeMiko/") || path.StartsWith("Assets/AssetsRaw/Raiden/") || path.StartsWith("Assets/AssetsRaw/Furina/"))
         {
-            bool data = fileName.Contains("LightMap") || fileName.Contains("FaceMap") || fileName.Contains("MetalMap");
+            bool data = fileName == GenshinWardrobeBake.EffectPrefix+"Lightmap" || fileName == "Avatar_Tex_Face_Shadow" || fileName.Contains("LightMap") || fileName.Contains("FaceMap") || fileName.Contains("MetalMap");
             bool ramp = fileName.Contains("Ramp");
             bool portrait = path.Contains("/Portraits/");
             texImporter.sRGBTexture = !data;
-            texImporter.mipmapEnabled = !ramp && !fileName.Contains("FaceMap") && fileName != "Face_LightMap" && !portrait;
+            texImporter.mipmapEnabled = !ramp && fileName != "Avatar_Tex_Face_Shadow" && !fileName.Contains("FaceMap") && fileName != "Face_LightMap" && !portrait;
             texImporter.wrapMode = ramp || portrait ? TextureWrapMode.Clamp : TextureWrapMode.Repeat;
             texImporter.npotScale = TextureImporterNPOTScale.None;
             texImporter.textureCompression = TextureImporterCompression.Uncompressed;
@@ -100,8 +100,9 @@ public class LcLAssetProcessor : AssetPostprocessor
     {
         if (!assetPath.StartsWith("Assets/AssetsRaw/")) return;
         ModelImporter modelImporter = assetImporter as ModelImporter;
-        if (assetPath.StartsWith("Assets/AssetsRaw/YaeMiko/"))
+        if (assetPath.StartsWith("Assets/AssetsRaw/YaeMiko/") || assetPath.StartsWith("Assets/AssetsRaw/Raiden/") || assetPath.StartsWith("Assets/AssetsRaw/Furina/"))
         {
+            if (assetPath.StartsWith("Assets/AssetsRaw/Raiden/") || assetPath.StartsWith("Assets/AssetsRaw/Furina/")) modelImporter.globalScale = 100f;
             modelImporter.importNormals = ModelImporterNormals.Import;
             modelImporter.importTangents = ModelImporterTangents.Import;
             modelImporter.isReadable = true;

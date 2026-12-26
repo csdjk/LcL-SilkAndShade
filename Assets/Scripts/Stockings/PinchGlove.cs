@@ -26,7 +26,7 @@ public sealed class PinchGlove : IDisposable
         return icon;
     }
 
-    public PinchGlove()
+    public PinchGlove(Transform owner)
     {
         hover = Icon("Hover");
         pinch = Icon("Pinch");
@@ -34,6 +34,11 @@ public sealed class PinchGlove : IDisposable
         material = new Material(Resources.Load<Shader>("Stockings/Glove"));
         overlay = new GameObject("Gesture cursor",typeof(RectTransform),typeof(Canvas));
         overlay.SetActive(false);
+        // During an additive switch the active scene still belongs to the previous
+        // actor. The overlay must outlive that scene without inheriting actor scale.
+        var scene = owner.gameObject.scene;
+        if (scene != overlay.scene && scene.isLoaded)
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(overlay,scene);
         var layer = overlay.GetComponent<Canvas>();
         layer.renderMode = RenderMode.ScreenSpaceOverlay;
         layer.sortingOrder = 32000;

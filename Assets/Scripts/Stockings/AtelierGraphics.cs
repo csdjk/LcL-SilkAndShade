@@ -34,6 +34,68 @@ internal sealed class AtelierShade : MaskableGraphic
     }
 }
 
+// A 24-unit line icon matching the rest of the tool dock. Keep the ankle
+// strap and the gap under the heel readable at the smallest portrait scale.
+internal sealed class AtelierSandal : Image
+{
+    static readonly Vector2[] Outline = {
+        new Vector2(3.9f,4.3f),new Vector2(7.9f,5.7f),new Vector2(10.6f,10.3f),
+        new Vector2(12.7f,12.8f),new Vector2(14.9f,13.7f),new Vector2(17,13.3f),
+        new Vector2(20.8f,14.8f),new Vector2(22,16.6f),new Vector2(21.5f,18.1f),
+        new Vector2(19.5f,19),new Vector2(12.2f,19),new Vector2(9,14.4f),
+        new Vector2(6.4f,12),new Vector2(5.3f,12.2f),new Vector2(4.9f,19),
+        new Vector2(3.6f,19),new Vector2(3.4f,12),new Vector2(2.3f,8.6f)
+    };
+
+    static readonly Vector2[] Chain = {
+        new Vector2(2,10),new Vector2(2.6f,7.7f),new Vector2(4.6f,5.7f),
+        new Vector2(8,4.4f),new Vector2(12,4),new Vector2(16,4.4f),
+        new Vector2(19.4f,5.7f),new Vector2(21.4f,7.7f),new Vector2(22,10),
+        new Vector2(21.4f,12.2f),new Vector2(19.1f,14.2f),new Vector2(16,15.5f),
+        new Vector2(14,15.8f),new Vector2(12,20.5f),new Vector2(10,15.8f),
+        new Vector2(8,15.5f),new Vector2(4.9f,14.2f),new Vector2(2.6f,12.2f)
+    };
+    bool anklet;
+    internal void SetAnklet(bool value)
+    {
+        if(anklet==value) return;
+        anklet=value;
+        SetVerticesDirty();
+    }
+
+    protected override void OnPopulateMesh(VertexHelper mesh)
+    {
+        mesh.Clear();
+        var rect = rectTransform.rect;
+        float scale = rect.width / 24;
+        var path = anklet ? Chain : Outline;
+        int n = path.Length;
+        for (int i = 0; i < n; i++)
+        {
+            var p = path[i];
+            var a = (p-path[(i+n-1)%n]).normalized;
+            var b = (path[(i+1)%n]-p).normalized;
+            var normal = Vector2.Perpendicular((a+b).normalized);
+            normal /= Mathf.Max(.7f,Vector2.Dot(normal,Vector2.Perpendicular(a)));
+            for (int j = 0; j < 4; j++)
+            {
+                float d = j == 0 ? -1.29f : j == 1 ? -.44f : j == 2 ? .44f : 1.29f;
+                var v = p + normal*d;
+                var tint = color;
+                if (j == 0 || j == 3) tint.a = 0;
+                mesh.AddVert(new Vector3(rect.xMin+scale*v.x,rect.yMax-scale*v.y),tint,Vector2.zero);
+            }
+        }
+        for (int i = 0; i < n; i++)
+        for (int j = 0; j < 3; j++)
+        {
+            int a = i*4+j, b = ((i+1)%n)*4+j;
+            mesh.AddTriangle(a,b,b+1);
+            mesh.AddTriangle(a,b+1,a+1);
+        }
+    }
+}
+
 // A single shared material for discs, panels, strokes and texture masks.
 // Distances are in canvas units, with a transparent guard band around each
 // primitive. The pixel shader computes the final antialias width after scaling.

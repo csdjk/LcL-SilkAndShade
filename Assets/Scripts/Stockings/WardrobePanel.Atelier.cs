@@ -1,36 +1,22 @@
 using UnityEngine;
 using UnityEngine.UI;
 
-// The style filter row has two widths: a compact pair while the "original
-// outfit" button is on stage, and a wide pair when it is hidden. Keeping the
-// numbers here makes it impossible for one sheet to grow over the other.
-public static class HosieryFilterBar
-{
-    public const float OriginalX = 268, OriginalWidth = 136, PanelWidth = 422;
-
-    // x of the all / thigh-high tabs, tab width, tab height.
-    public static Vector4 Tabs(bool compact) => compact
-        ? new Vector4(18, 143, 118, 34)
-        : new Vector4(18, 215, 189, 34);
-
-    public static bool Fits(Vector4 tabs, bool originalVisible) => !originalVisible ||
-        Mathf.Max(tabs.x + tabs.z, tabs.y + tabs.z) <= OriginalX &&
-        OriginalX + OriginalWidth <= PanelWidth;
-}
-
 internal sealed partial class WardrobePanel
 {
     RectTransform[] sheets;
     RectTransform openSheet, identity, brand, gesturing, backdrop, dockGlass, navGlass;
     Text roman, character, glossValue;
     Image sigil, nameAccent, wordmark;
-    const int TabCount = 4;
+    const int LanguageSlot = 4, TabCount = LanguageSlot + 1;
     readonly Text[] navText = new Text[TabCount];
-    readonly Image[] tabIcons = new Image[TabCount], chevrons = new Image[TabCount], medallions = new Image[TabCount];
+    readonly Graphic[] tabIcons = new Graphic[TabCount];
+    readonly Image[] chevrons = new Image[TabCount], medallions = new Image[TabCount];
     Toggle rainToggle;
     Image rainTrack, rainKnob;
     Text rainLabel;
-    RectTransform rainSheet, rainSettings;
+    RectTransform rainSheet, rainSettings, hairRow, outfitRow;
+    Button shortChoice, longChoice, blueChoice, whiteChoice;
+    Footwear CurrentFootwear => alternate ? alternate.Stockings?.Footwear : interaction.Footwear;
     Image rainArrow;
     readonly Slider[] rainControls = new Slider[6];
     float rainRate = 1, rainOffset;
@@ -121,28 +107,43 @@ internal sealed partial class WardrobePanel
     void BuildNavigation()
     {
         navGlass=GlassCard(Box(navigation,"Collapsed rail",0,0,0,0));
-        string[] keys={"丝袜","内裤","光照","环境"};
-        string[] captions={"丝  袜","内  装","光  照","环  境"};
+        string[] keys={"丝袜","内裤","光照","环境","Language"};
+        string[] captions={"丝  袜","内  装","光  照","环  境","语言"};
         Glyph[] icons={Glyph.Stocking,Glyph.Hanger,Glyph.Sun,Glyph.Wind};
+        foreach(var sheet in sheets) sheet.gameObject.SetActive(false);
         for(int i=0;i<tabs.Length;i++)
         {
-            var sheet=sheets[i];
-            sheet.gameObject.SetActive(false);
-            var tab=tabs[i]=ButtonAt(navigation,keys[i],0,0,170,54,()=>TogglePanel(sheet),false);
+            int slot=i;
+            var tab=tabs[i]=ButtonAt(navigation,keys[i],0,0,170,54,()=>{
+                if(slot==LanguageSlot) OpenLanguageMenu();
+                else TogglePanel(sheets[slot]);
+            },false);
             ((AtelierShape)tab.image).Shape(999);
             tab.image.color=Color.clear;
             var hover=Fill(Stretch(Box(tab.transform,"Hover",0,0,0,0)),new Color32(128,61,226,102));
+            Theme(hover, new Color32(41,154,206,102));
             ((AtelierShape)hover).Shape(999);
             hover.raycastTarget=false;
             ((ViewerHintButton)tab).BindHighlight(hover);
             var medallion=medallions[i]=Dot(Box(tab.transform,"Medallion",3,3,40,40),new Color32(76,31,164,153));
             medallion.raycastTarget=false;
-            Ring(medallion.transform,"Edge",0,0,40,40,new Color32(216,172,255,103));
-            tabIcons[i]=Icon(tab.transform,icons[i],0,0,26,Paper);
+            Theme(Ring(medallion.transform,"Edge",0,0,40,40,new Color32(216,172,255,103)), TideEdge);
+            if(i==LanguageSlot)
+                tabIcons[i]=Label(Box(tab.transform,"Translate",0,0,36,26),"文A",14);
+            else
+                tabIcons[i]=Icon(tab.transform,icons[i],0,0,26,Paper);
             navText[i]=Label(Box(tab.transform,"Caption",53,0,80,54),captions[i],20,TextAnchor.MiddleLeft);
             chevrons[i]=Icon(tab.transform,Glyph.Chevron,121,16,14,new Color32(245,235,255,145));
         }
 
+        outfitRow = Box(navigation,"Outfit",0,0,146,46);
+        blueChoice = ButtonAt(outfitRow,"蓝装",0,0,70,40,()=>ChooseOutfit(false));
+        whiteChoice = ButtonAt(outfitRow,"白装",76,0,70,40,()=>ChooseOutfit(true));
+        outfitRow.gameObject.SetActive(false);
+        hairRow = Box(navigation,"Hairstyle",0,0,146,46);
+        shortChoice = ButtonAt(hairRow,"短发",0,0,70,40,()=>ChooseHair(false));
+        longChoice = ButtonAt(hairRow,"长发",76,0,70,40,()=>ChooseHair(true));
+        hairRow.gameObject.SetActive(false);
         var row = Box(navigation, "雨滴", 0, 0, 146, 46);
         var hit = Fill(row, Color.clear, false);
         rainToggle = row.gameObject.AddComponent<Toggle>();
@@ -162,6 +163,38 @@ internal sealed partial class WardrobePanel
         ApplyRain(false);
     }
 
+    internal void ToggleFootwear()
+    {
+        var footwear = CurrentFootwear;
+        footwear.SetBare(!(footwear.Sandals?.RemovingBoth ?? footwear.Bare));
+        Refresh();
+    }
+
+    void ChooseOutfit(bool white)
+    {
+        alternate.SetWhiteOutfit(white);
+        ShowOutfitChoice();
+        ShowHairChoice(alternate.longHair.enabled);
+    }
+
+    void ShowOutfitChoice()
+    {
+        Select(blueChoice,!alternate.WearingWhite);
+        Select(whiteChoice,alternate.WearingWhite);
+    }
+
+    void ChooseHair(bool useLong)
+    {
+        alternate.SetLongHair(useLong);
+        ShowHairChoice(useLong);
+    }
+
+    void ShowHairChoice(bool useLong)
+    {
+        Select(shortChoice,!useLong);
+        Select(longChoice,useLong);
+    }
+
     void BuildRainSettings()
     {
         rainSheet = Sheet("Rain",398);
@@ -173,6 +206,7 @@ internal sealed partial class WardrobePanel
             Label(Box(rainSheet,labels[i]+" label",22,y,100,44),labels[i],18,TextAnchor.MiddleLeft);
             var value=Label(Box(rainSheet,labels[i]+" value",337,y,61,44),"100%",17,TextAnchor.MiddleRight);
             value.color=ActiveIcon;
+            Theme(value, Foam);
             var control=rainControls[i]=Track(rainSheet,labels[i],122,y,216,44);
             control.minValue=i==1 ? 50 : 0;
             control.maxValue=i==1 ? 150 : 200;
@@ -183,9 +217,10 @@ internal sealed partial class WardrobePanel
                 ApplyRainSettings();
             });
         }
-        ButtonAt(rainSheet,"恢复默认",22,344,378,38,()=>{
+        var reset = ButtonAt(rainSheet,"恢复默认",22,344,378,38,()=>{
             foreach(var control in rainControls) control.value=100;
         });
+        Theme(reset.image, TideSurface);
         ApplyRainSettings();
         rainSheet.gameObject.SetActive(false);
     }
@@ -202,23 +237,32 @@ internal sealed partial class WardrobePanel
         Shader.SetGlobalVector(RainSurface,new Vector4(Factor(3),Factor(4),Factor(5),0));
     }
 
+    static void ApplySwitch(Image track, Image knob, bool on, bool tide)
+    {
+        track.color = tide ? (on ? TideActive : SeaGlass) : (on ? ActiveSurface : Ink);
+        knob.rectTransform.anchoredPosition = new Vector2(on ? 19 : 3, -3);
+        knob.color = tide ? (on ? Foam : TideMuted) : (on ? Accent : Muted);
+    }
+
     void ApplyRain(bool on)
     {
-        Shader.SetGlobalFloat(RainAmount, on && !exhibit ? 1 : 0);
-        rainTrack.color = on ? ActiveSurface : Ink;
-        rainKnob.rectTransform.anchoredPosition = new Vector2(on ? 19 : 3, -3);
-        rainKnob.color = on ? Accent : Muted;
-        rainLabel.color = on ? ActiveIcon : Paper;
+        Shader.SetGlobalFloat(RainAmount, on && (InTide || !exhibit) ? 1 : 0);
+        ApplySwitch(rainTrack, rainKnob, on, InTide);
+        rainLabel.color = on ? Highlight : Paper;
     }
 
     void LayoutNavigation(float width,float height)
     {
         bool rail=openSheet && !portraitMode;
         int count=rainToggle.gameObject.activeSelf ? 1 : 0;
+        if(outfitRow.gameObject.activeSelf) count++;
+        if(hairRow.gameObject.activeSelf) count++;
         foreach (var tab in tabs) if (tab.gameObject.activeSelf) count++;
         float h=count*55+7;
         float groupHeight=h+136;
-        float top=Mathf.Max(safeTop, (height-groupHeight)*.47f);
+        float scale=portraitMode || rail ? 1 : Mathf.Min(1,(height-safeTop-BottomSpace)/groupHeight);
+        float top=Mathf.Max(safeTop, (height-groupHeight*scale)*.47f);
+        identity.localScale=navigation.localScale=Vector3.one*scale;
         brand.gameObject.SetActive(!portraitMode);
         brand.anchoredPosition=new Vector2(margin,-28);
         bool showIdentity=!rail && !portraitMode;
@@ -228,11 +272,11 @@ internal sealed partial class WardrobePanel
         if(reappear) identity.GetComponent<WardrobeReveal>().Show(true,false);
         float dockW=Mathf.Min(width-34,count*101+18);
         if(portraitMode)
-            Frame(navigation,(width-dockW)*.5f,height-94,dockW,76);
+            Frame(navigation,(width-dockW)*.5f,height-86,dockW,76);
         else if(rail)
             Frame(navigation,margin,(height-h)*.5f,60,h);
         else
-            Frame(navigation,margin+3,top+130,146,h);
+            Frame(navigation,margin+3,top+130*scale,146,h);
         navGlass.gameObject.SetActive(rail || portraitMode);
         navGlass.sizeDelta=navigation.sizeDelta;
         int k=0;
@@ -245,7 +289,8 @@ internal sealed partial class WardrobePanel
             {
                 float step=(dockW-16)/count;
                 Frame(rect,8+step*k,6,step-1,64);
-                Frame(tabIcons[i].rectTransform,(step-26)*.5f,6,25,25);
+                float iconWidth=i==LanguageSlot ? 36 : 25;
+                Frame(tabIcons[i].rectTransform,(step-1-iconWidth)*.5f,6,iconWidth,25);
                 Frame(navText[i].rectTransform,0,32,step-1,26);
                 Fit(navText[i],16);
                 navText[i].alignment=TextAnchor.MiddleCenter;
@@ -253,15 +298,37 @@ internal sealed partial class WardrobePanel
             else
             {
                 Frame(rect,rail?7:0,8+k*55,rail?46:146,46);
-                Frame(tabIcons[i].rectTransform,12,12,22,22);
+                Frame(tabIcons[i].rectTransform,i==LanguageSlot ? 5 : 12,12,i==LanguageSlot ? 36 : 22,22);
                 Frame(navText[i].rectTransform,51,0,69,46);
                 Fit(navText[i],18);
                 navText[i].alignment=TextAnchor.MiddleLeft;
             }
-            navText[i].color=openSheet==sheets[i]?ActiveIcon:Paper;
+            navText[i].color=i!=LanguageSlot && openSheet==sheets[i]?Highlight:Paper;
             navText[i].gameObject.SetActive(!rail);
             chevrons[i].gameObject.SetActive(!rail&&!portraitMode);
             medallions[i].gameObject.SetActive(!rail&&!portraitMode);
+            k++;
+        }
+        PlacePair(outfitRow,blueChoice,whiteChoice);
+        PlacePair(hairRow,shortChoice,longChoice);
+        void PlacePair(RectTransform pair, Button first, Button second)
+        {
+            if (!pair.gameObject.activeSelf) return;
+            bool vertical=rail || portraitMode;
+            float step=(dockW-16)/count;
+            float pairWidth=portraitMode ? step-6 : rail ? 48 : 146;
+            Frame(pair,portraitMode ? 11+step*k : rail ? 6 : 0,portraitMode ? 5 : 8+k*55,pairWidth,portraitMode ? 66 : 46);
+            float buttonHeight=portraitMode ? 32 : rail ? 24 : 40;
+            float buttonWidth=vertical ? pairWidth : 70;
+            PlaceChoice(first,0,0);
+            PlaceChoice(second,vertical ? 0 : 76,vertical ? buttonHeight+2 : 0);
+            void PlaceChoice(Button choice,float x,float y)
+            {
+                Frame(choice.image.rectTransform,x,y,buttonWidth,buttonHeight);
+                var label=choice.GetComponentInChildren<Text>(true);
+                Frame(label.rectTransform,0,0,buttonWidth,buttonHeight);
+                Fit(label,vertical ? 15 : 18);
+            }
             k++;
         }
         if (!rainToggle.gameObject.activeSelf) return;
@@ -280,11 +347,13 @@ internal sealed partial class WardrobePanel
         Fit(rainLabel, portraitMode ? 16 : rail ? 14 : 18);
     }
 
-    void Layout()
+    void Layout() => LayoutViewport(Screen.width,Screen.height);
+
+    void LayoutViewport(int width,int height)
     {
-        if(layoutWidth!=Screen.width||layoutHeight!=Screen.height)windowPosition=null;
-        layoutWidth=Screen.width;
-        layoutHeight=Screen.height;
+        if(layoutWidth!=width||layoutHeight!=height)windowPosition=null;
+        layoutWidth=width;
+        layoutHeight=height;
         float pixels=layoutWidth<layoutHeight
             ? Mathf.Min(layoutWidth/464f,layoutHeight/735f)
             : Mathf.Min(Mathf.Clamp(layoutHeight/900f,.70f,1.5f),layoutHeight/544f,layoutWidth/1320f);
@@ -293,12 +362,14 @@ internal sealed partial class WardrobePanel
         controls.scaleFactor=pixels;
         float w=layoutWidth/pixels,h=layoutHeight/pixels;
         portraitMode=w<1030;
+        if (portraitMode) gesturing.gameObject.SetActive(false);
         margin=Mathf.Clamp(w*.034f,28,68);
         safeTop=h<680?84:110;
         Frame(backdrop,0,0,w,h);
         backdrop.GetComponent<AtelierShade>().SetCompact(portraitMode);
         LayoutNavigation(w,h);
         LayoutLanguageMenu(w,h);
+        LayoutWorlds(w,h);
         LayoutGrid(h);
         foreach(var sheet in sheets)PositionSheet(sheet);
         PositionSheet(rainSheet);
@@ -308,7 +379,7 @@ internal sealed partial class WardrobePanel
         LayoutEditorCreator(w);
 #endif
         gesturing.anchoredPosition=new Vector2(margin+7,84-h);
-        bottom.anchoredPosition=portraitMode?new Vector2(17,-safeTop):new Vector2(margin,90-h);
+        bottom.anchoredPosition=portraitMode?new Vector2(world ? 150 : 17,-safeTop):new Vector2(margin,90-h);
         hint.rectTransform.anchoredPosition=new Vector2(0,portraitMode?-52:48);
         ((RectTransform)notice.transform.parent).anchoredPosition=new Vector2((w-244)*.5f,170-h);
     }
@@ -322,7 +393,7 @@ internal sealed partial class WardrobePanel
         int count=0;
         for(int i=0;i<frames.Length;i++)
         {
-            bool show=!thighHighOnly||styles[i].HasHem;
+            bool show=!thighHighOnly||IsThighHigh(styles[i]);
             var tile=frames[i].rectTransform;
             tile.gameObject.SetActive(show);
             if(!show)continue;
@@ -354,19 +425,18 @@ internal sealed partial class WardrobePanel
         styleContent.sizeDelta=new Vector2(StyleListWidth,Mathf.Max(gridHeight,listHeight));
         styleContent.anchoredPosition=new Vector2(0,progress*Mathf.Max(0,gridHeight-listHeight));
         styleScrollRail.sizeDelta=new Vector2(3,listHeight);
-        float footer=StyleListTop+listHeight+10;
-        panel.sizeDelta=new Vector2(WindowWidth,footer+58);
-        glossLabel.anchoredPosition=new Vector2(21,-footer);
-        slider.GetComponent<RectTransform>().anchoredPosition=new Vector2(86,-footer);
+        LayoutStyleFooter();
         Select(allStyles,!thighHighOnly);
         Select(thighStyles,thighHighOnly);
-        bool originalVisible = originalStyle.gameObject.activeSelf;
-        Vector4 tabs = HosieryFilterBar.Tabs(alternate || originalVisible);
-        Frame(allStyles.image.rectTransform,tabs.x,80,tabs.z,tabs.w);
-        Frame(thighStyles.image.rectTransform,tabs.y,80,tabs.z,tabs.w);
-        allStyles.GetComponentInChildren<Text>(true).rectTransform.sizeDelta=new Vector2(tabs.z,tabs.w);
-        thighStyles.GetComponentInChildren<Text>(true).rectTransform.sizeDelta=new Vector2(tabs.z,tabs.w);
         UpdateStyleScrollHint();
+    }
+
+    void LayoutStyleFooter()
+    {
+        float bottom = StyleListTop + styleViewport.rect.height;
+        panel.sizeDelta = new Vector2(WindowWidth, bottom + (glossLabel.gameObject.activeSelf ? 68 : 18));
+        glossLabel.anchoredPosition = new Vector2(21, -bottom - 10);
+        slider.GetComponent<RectTransform>().anchoredPosition = new Vector2(86, -bottom - 10);
     }
 
     void PositionSheet(RectTransform sheet)
@@ -393,27 +463,56 @@ internal sealed partial class WardrobePanel
 
     void PlaceTools(float width,float height)
     {
-        float length=hidden?ToolSize:(HasPose?3:2)*ToolStep+ToolSize+18;
+        bool stance = !hidden && HasStance;
+        stanceButton.gameObject.SetActive(stance);
+        if (stance) ShowStance();
+        bool barefoot = !hidden && HasBarefoot;
+        barefootButton.gameObject.SetActive(barefoot);
+        if (barefoot) ShowBarefoot();
+        int count = 3 + (HasPose ? 1 : 0) + (stance ? 1 : 0) + (barefoot ? 1 : 0);
+        float length=hidden?ToolSize:(count-1)*ToolStep+ToolSize+18;
+        // The web controls occupy two columns above the right-hand rail in
+        // portrait. Leave room for both the portraits and those three rows.
+        float railTop = worldBar ? 200 : safeTop;
         bool aboveDrawer=portraitMode && !hidden && openSheet &&
-            height-openSheet.rect.height-124-length < safeTop;
+            height-openSheet.rect.height-124-length < railTop;
         bool vertical=portraitMode&&!hidden&&!aboveDrawer;
         float w=hidden?ToolSize:vertical?DockHeight:length;
         float h=hidden?ToolSize:vertical?length:DockHeight;
         float top=vertical?Mathf.Min(height*.35f, height-120-h):height-h-30;
-        if (aboveDrawer) top=safeTop;
-        if(vertical&&openSheet) top=Mathf.Max(safeTop,Mathf.Min(top,height-124-openSheet.rect.height-h));
+        // Short portrait drawers leave room below the world switcher for
+        // two rows of buttons, clear of both the portrait and web controls.
+        bool compact = aboveDrawer && worldBar && HasPose;
+        if (aboveDrawer) top = safeTop;
+        if (compact)
+        {
+            w = DockHeight + (count == 5 ? 2 : 1)*ToolStep;
+            h = DockHeight + ToolStep;
+            top = -worldBar.anchoredPosition.y + worldBar.rect.height + 10;
+        }
+        if(vertical&&openSheet) top=Mathf.Max(railTop,Mathf.Min(top,height-124-openSheet.rect.height-h));
         // A short portrait screen shares the right edge with the web controls.
         float x = aboveDrawer ? 14 : width-w-(portraitMode?14:margin);
         Frame(tools,x,top,w,h);
         dockGlass.gameObject.SetActive(!hidden);
         dockGlass.sizeDelta=tools.sizeDelta;
-        for(int i=0;i<4;i++)
+        int columns = count == 5 ? 3 : 2;
+        int slot = 0;
+        void Place(Button button)
         {
-            var b=i==0?poseButton:i==1?resetView:i==2?takePhoto:visibility;
-            int slot=HasPose?i:i-1;
-            b.image.rectTransform.anchoredPosition=hidden?Vector2.zero:
+            int col = slot % columns, row = slot / columns;
+            float inset = count == 5 && row==1 ? ToolStep*.5f : 0;
+            button.image.rectTransform.anchoredPosition=hidden?Vector2.zero:
+                compact ? new Vector2(9+inset+col*ToolStep,-9-row*ToolStep) :
                 new Vector2(vertical?9:9+slot*ToolStep,vertical?-9-slot*ToolStep:-9);
+            slot++;
         }
-        visibility.image.color=hidden?Ink:Color.clear;
+        if (stance) Place(stanceButton);
+        if (barefoot) Place(barefootButton);
+        if (HasPose) Place(poseButton);
+        Place(resetView);
+        Place(takePhoto);
+        Place(visibility);
+        visibility.image.color=hidden?(InTide?SeaGlass:Ink):Color.clear;
     }
 }

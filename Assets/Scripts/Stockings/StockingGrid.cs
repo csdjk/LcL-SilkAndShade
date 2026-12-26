@@ -16,7 +16,10 @@ public sealed class StockingGrid
     public int TileCount => tiles.Length;
     public int WeldCount { get; private set; }
     public Tile GetTile(int index) => tiles[index];
-    public List<int> Nearby(float height) => nearby[Mathf.FloorToInt(height / BandHeight)];
+    // A cuff may be dragged below the last exposed triangle, behind a boot.
+    readonly List<int> emptyBand = new List<int>(0);
+    public List<int> Nearby(float height) =>
+        nearby.TryGetValue(Mathf.FloorToInt(height / BandHeight), out var band) ? band : emptyBand;
     public struct Tile
     {
         public int triangle;
@@ -37,33 +40,56 @@ public sealed class StockingGrid
         for (int i = 0; i < tiles.Length; i++)
         {
             int triangle = reader.ReadInt32();
-            var bounds = new Bounds(bind[triangles[triangle]], Vector3.zero);
-            bounds.Encapsulate((Vector3)bind[triangles[triangle+1]]);
-            bounds.Encapsulate((Vector3)bind[triangles[triangle+2]]);
-            var tile = new Tile
-            {
-                triangle = triangle,
-                bounds = bounds,
-                weldStart = i * weights.Length
-            };
+            AddTile(i, triangle, bind, triangles);
+            var tile = tiles[i];
             for (int j = 0; j < weights.Length; j++)
             {
                 weld[tile.weldStart + j] = reader.ReadInt32();
                 WeldCount = Mathf.Max(WeldCount, weld[tile.weldStart + j] + 1);
             }
-            int first = Mathf.FloorToInt((tile.bounds.min.y - MaxRadius) / BandHeight);
-            int last = Mathf.FloorToInt((tile.bounds.max.y + MaxRadius) / BandHeight);
-            for (int band = first; band <= last; band++)
-            {
-                if (!nearby.TryGetValue(band, out var list))
-                    nearby.Add(band, list = new List<int>());
-                list.Add(i);
-            }
-            tiles[i] = tile;
         }
     }
 
-#if UNITY_EDITOR
+    // The fitted stocking is already subdivided and welded. Its renderer,
+    // picker and pinch solver can share the very same triangle indices.
+    internal StockingGrid(Vector4[] bind, int[] triangles)
+    {
+        weights = new[] { Vector3.right, Vector3.up, Vector3.forward };
+        indices = new[] { 0, 1, 2 };
+        WeldCount = bind.Length;
+        weld = triangles;
+        tiles = new Tile[triangles.Length / 3];
+        for (int i = 0; i < tiles.Length; i++)
+            AddTile(i, 3*i, bind, triangles);
+    }
+
+    void AddTile(int i, int triangle, Vector4[] bind, int[] triangles)
+    {
+        var bounds = new Bounds(bind[triangles[triangle]], Vector3.zero);
+        bounds.Encapsulate((Vector3)bind[triangles[triangle+1]]);
+        bounds.Encapsulate((Vector3)bind[triangles[triangle+2]]);
+        tiles[i] = new Tile { triangle = triangle, bounds = bounds, weldStart = i * weights.Length };
+        int first = Mathf.FloorToInt((bounds.min.y - MaxRadius) / BandHeight);
+        int last = Mathf.FloorToInt((bounds.max.y + MaxRadius) / BandHeight);
+        for (int band = first; band <= last; band++)
+        {
+            if (!nearby.TryGetValue(band, out var list))
+                nearby.Add(band, list = new List<int>());
+            list.Add(i);
+        }
+    }
+
+    // Generate the same welded stencil for a live chart as for a baked actor.
+    internal static StockingGrid Subdivide(Vector4[] bind, int[] triangles, int divisions)
+    {
+        using var data = new MemoryStream();
+        using var writer = new BinaryWriter(data);
+        Bake(writer, divisions, bind, triangles);
+        data.Position = 0;
+        using var reader = new BinaryReader(data);
+        return new StockingGrid(reader, bind, triangles);
+    }
+
     public static void Bake(BinaryWriter writer, int divisions, Vector4[] coordinates, int[] source)
     {
         if (divisions < 1) throw new System.ArgumentOutOfRangeException(nameof(divisions));
@@ -128,5 +154,4 @@ public sealed class StockingGrid
             }
         }
     }
-#endif
 }

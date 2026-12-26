@@ -97,7 +97,7 @@ namespace SilkWallpaper
             playerPath=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Player","SilkWallpaperPlayer.exe");
             if(!File.Exists(playerPath))throw new FileNotFoundException("找不到壁纸渲染播放器。",playerPath);
             ReadHostSettings();
-            pointer=new DesktopPointerBridge(runtime);
+            pointer=new DesktopPointerBridge(runtime,Log);
             interactive=startInteractive;
             signals=signalNames.Select(n=>new EventWaitHandle(false,EventResetMode.AutoReset,Program.Prefix+n)).ToArray();
             hotkey=new HotKeyWindow();hotkey.Toggle+=Toggle;
@@ -108,7 +108,7 @@ namespace SilkWallpaper
             monitorItem=new ToolStripMenuItem("显示器");
             frameRateItem=new ToolStripMenuItem("帧率上限");
             soundItem=new ToolStripMenuItem("壁纸声音",null,(s,e)=>{sound=!sound;SaveHostSettings();RefreshMenu();});
-            directItem=new ToolStripMenuItem("桌面直接鼠标交互",null,(s,e)=>{directMouse=!directMouse;SaveHostSettings();WriteMode();RefreshMenu();});
+            directItem=new ToolStripMenuItem("按住 Ctrl 与壁纸交互",null,(s,e)=>{directMouse=!directMouse;SaveHostSettings();WriteMode();RefreshMenu();});
             startupItem=new ToolStripMenuItem("登录 Windows 时启动",null,(s,e)=>SetStartup(!IsStartup()));
             startupItem.Enabled=!test;
             menu.Items.AddRange(new ToolStripItem[]{statusItem,interactionItem,directItem,pauseItem,new ToolStripSeparator(),monitorItem,frameRateItem,soundItem,startupItem,new ToolStripSeparator(),
@@ -132,7 +132,8 @@ namespace SilkWallpaper
             timer.Tick+=(s,e)=>Tick();
             timer.Start();
             Log("HOST START hotkey="+hotkey.Registered+" test="+test);
-            if(!test)tray.ShowBalloonTip(5000,Program.Product,"拖动角色可旋转，滚轮可缩放。双击托盘图标打开设置。",ToolTipIcon.Info);
+            if(!test)tray.ShowBalloonTip(5000,Program.Product,
+                (directMouse?"按住 Ctrl，拖动角色可旋转，滚轮可缩放。":"")+"双击托盘图标打开设置。",ToolTipIcon.Info);
             LaunchPlayer();
         }
 

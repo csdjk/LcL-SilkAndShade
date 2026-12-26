@@ -55,7 +55,7 @@ public static class FabricProperties
             StockingPatch.ResolveContact(ref pad, rest, authored, Vector3.zero);
             Check(pad.Equals(rest + authored * StockingPatch.SkinGap), "degenerate face", i);
 
-            const float top = .666f;
+            const float top = HosieryStyle.ThighHem;
             float hem = i % 8 == 0 ? -1 : i % 8 == 1 ? top : Range(.137f, .75f);
             float y = i % 3 == 0 ? hem : Range(0, 1);
             float m = HosieryStyle.MaterialHeight(y, top, hem);

@@ -11,16 +11,16 @@ internal sealed class ViewerScreenshot : MonoBehaviour
 #endif
     bool capturing;
 
-    public void Save(Canvas overlay, StockingInteraction interaction, Action<bool> complete)
+    public void Save(Canvas overlay, StockingInteraction interaction, string actor, Action<bool> complete)
     {
-        if (!capturing) StartCoroutine(Capture(overlay, interaction, complete));
+        if (!capturing) StartCoroutine(Capture(overlay, interaction, actor, complete));
     }
 
-    IEnumerator Capture(Canvas overlay, StockingInteraction interaction, Action<bool> complete)
+    IEnumerator Capture(Canvas overlay, StockingInteraction interaction, string actor, Action<bool> complete)
     {
         capturing = true;
         overlay.enabled = false;
-        interaction.SuppressGlove(true);
+        interaction?.SuppressHighlight(true);
         // Render one complete frame with the overlays disabled, including URP post effects.
         yield return null;
         yield return new WaitForEndOfFrame();
@@ -30,8 +30,7 @@ internal sealed class ViewerScreenshot : MonoBehaviour
         {
             image = ScreenCapture.CaptureScreenshotAsTexture();
             byte[] png = image.EncodeToPNG();
-            var viewer = Camera.main ? Camera.main.GetComponent<CameraController>() : null;
-            string name = (viewer ? viewer.CurrentCharacter : "Character") + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".png";
+            string name = actor + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".png";
 #if UNITY_WEBGL && !UNITY_EDITOR
             saved = LcLDownloadViewerPng(png, png.Length, name) == 1;
 #else
@@ -51,7 +50,7 @@ internal sealed class ViewerScreenshot : MonoBehaviour
         {
             if (image) Destroy(image);
             if (overlay) overlay.enabled = true;
-            interaction.SuppressGlove(false);
+            interaction?.SuppressHighlight(false);
             capturing = false;
         }
         complete(saved);

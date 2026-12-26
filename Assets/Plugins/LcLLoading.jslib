@@ -45,6 +45,9 @@ mergeInto(LibraryManager.library, {
   LcLViewerTouchMouse: function () {
     return Module['canvas']['viewerTouchMouse'] ? 1 : 0;
   },
+  LcLViewerCursor: function (mode) {
+    Module['canvas'].style.cursor = ['default', 'pointer', 'grab', 'grabbing'][mode];
+  },
   LcLTrackHemRelease: function (active) {
     var canvas = Module['canvas'];
     if (!active) {
@@ -97,6 +100,9 @@ mergeInto(LibraryManager.library, {
     document.documentElement.lang = UTF8ToString(code);
     if (window.viewerCreatorLinks && window.viewerCreatorLinks.setLanguage)
       window.viewerCreatorLinks.setLanguage(JSON.parse(UTF8ToString(copy)));
+  },
+  LcLViewerTide: function (active) {
+    if (window.viewerCreatorLinks) window.viewerCreatorLinks.setTide(active !== 0);
   },
   LcLCreatorLinksVisible: function (visible) {
     if (window.viewerCreatorLinks) window.viewerCreatorLinks.setVisible(visible !== 0);

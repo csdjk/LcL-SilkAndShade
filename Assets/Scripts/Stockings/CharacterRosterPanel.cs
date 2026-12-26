@@ -14,21 +14,33 @@ internal sealed class CharacterRosterPanel : IDisposable
     readonly Text status;
     const float Size=52, Step=64;
 
-    public CharacterRosterPanel(WardrobePanel owner,Transform parent,CameraController controller)
+    internal static string[] CatalogIds()
     {
         var data=Resources.Load<TextAsset>("StarRail/Catalog");
-        var catalog=data?JsonUtility.FromJson<Catalog>(data.text):null;
-        var entries = new System.Collections.Generic.List<string> { "Keqing" };
-        if (catalog?.ids != null) entries.AddRange(catalog.ids);
-        foreach (var id in controller.Exhibits.Keys)
+        if (!data) return Array.Empty<string>();
+        return JsonUtility.FromJson<Catalog>(data.text)?.ids
+            ?? throw new InvalidOperationException("Invalid character catalog");
+    }
+
+    public CharacterRosterPanel(WardrobePanel owner,Transform parent,CameraController controller,ViewerWorld tide = null)
+    {
+        if (tide)
+            ids = Array.ConvertAll(ViewerWorld.Catalog, entry => entry.id);
+        else
         {
-            if (entries.Contains(id)) throw new InvalidOperationException("Duplicate character ID: " + id);
-            entries.Add(id);
+            var entries = new System.Collections.Generic.List<string> { "Keqing" };
+            entries.AddRange(CatalogIds());
+            foreach (var id in controller.Exhibits.Keys)
+            {
+                if (entries.Contains(id)) throw new InvalidOperationException("Duplicate character ID: " + id);
+                entries.Add(id);
+            }
+            if (entries.Count == 1) return;
+            ids = entries.ToArray();
         }
-        if (entries.Count == 1) return;
-        ids = entries.ToArray();
         root=WardrobePanel.Box(parent,"CharacterRoster",0,0,0,72);
         WardrobePanel.GlassCard(root);
+        if (tide) root.GetComponent<Image>().color = new Color32(13,38,65,191);
         buttons=new Button[ids.Length];
         motion=new AtelierPortrait[ids.Length];
         portraits=new Sprite[ids.Length];
@@ -38,18 +50,18 @@ internal sealed class CharacterRosterPanel : IDisposable
             var tile=WardrobePanel.Box(root,ids[i],0,0,Size,Size);
             tile.pivot=Vector2.one*.5f;
             var hit=WardrobePanel.Dot(tile,Color.clear);
-            buttons[i]=WardrobePanel.AddButton(hit,()=>controller.SelectCharacter(ids[index]));
+            buttons[i]=WardrobePanel.AddButton(hit,()=> { if (tide) tide.Select(index); else controller.SelectCharacter(ids[index]); });
             controller.Exhibits.TryGetValue(ids[i], out var exhibit);
-            string label = exhibit ? exhibit.Label : Name(ids[i]);
+            string label = tide ? ViewerWorld.Catalog[i].label : exhibit ? exhibit.Label : Name(ids[i]);
             owner.ToolHint(buttons[i],()=>label);
             var rim=WardrobePanel.Ring(tile,"Halo",-2,-2,Size+4,Size+4,Color.white);
-            var texture=exhibit ? exhibit.portrait : Resources.Load<Texture2D>("StarRail/Portraits/"+ids[i]);
+            var texture=tide ? Resources.Load<Texture2D>("Tide/Portraits/"+ids[i]) : exhibit ? exhibit.portrait : Resources.Load<Texture2D>("StarRail/Portraits/"+ids[i]);
             var face=WardrobePanel.Box(tile,"Portrait",1,1,Size-2,Size-2);
             Image portrait=null;
             if (texture)
             {
                 portraits[i]=Sprite.Create(texture,new Rect(0,0,texture.width,texture.height),Vector2.one*.5f);
-                portrait=exhibit ? WardrobePanel.Dot(face,Color.white) : WardrobePanel.Fill(face,Color.white,false);
+                portrait=tide || exhibit || ids[i]=="Raiden" || ids[i]=="Furina" ? WardrobePanel.Dot(face,Color.white) : WardrobePanel.Fill(face,Color.white,false);
                 portrait.sprite=portraits[i];
                 portrait.raycastTarget=false;
                 portrait.preserveAspect=true;
@@ -65,7 +77,7 @@ internal sealed class CharacterRosterPanel : IDisposable
         WardrobePanel.Plate(loading);
         loading.GetComponent<Image>().raycastTarget=false;
         status=owner.Label(WardrobePanel.Box(loading,"Text",0,0,132,32),"加载角色…",16);
-        SetSelected("Keqing");
+        SetSelected(ids[0]);
     }
 
     internal static string Name(string id)=>id=="Furina"?"芙宁娜":id=="HuangQuan"?"黄泉":id=="JinLiu"?"镜流":id=="Keqing"?"刻晴":id=="YaeMiko"?"八重神子":id=="Raiden"?"雷电将军":id;
@@ -73,6 +85,10 @@ internal sealed class CharacterRosterPanel : IDisposable
     {
         switch(id)
         {
+            case "Katixiya": return new Color32(159,234,255,255);
+            case "Fleurdelys": return new Color32(255,224,160,255);
+            case "Furina": return new Color32(129,216,255,255);
+            case "Raiden": return new Color32(194,171,255,255);
             case "YaeMiko": return new Color32(255,195,207,255);
             case "HuangQuan": return new Color32(224,186,255,255);
             case "JinLiu": return new Color32(163,234,255,255);
@@ -92,6 +108,8 @@ internal sealed class CharacterRosterPanel : IDisposable
             buttons[i].image.rectTransform.anchoredPosition=new Vector2(14+Size/2+i*Step,-36);
         ((RectTransform)status.transform.parent).anchoredPosition=new Vector2((w-132)/2,-77);
     }
+
+    public void SetVisible(bool visible) { if (root) root.gameObject.SetActive(visible); }
 
     public void SetLoading(bool loading)
     {

@@ -39,11 +39,26 @@ public static class YaeMikoViewerSmoke
 
     public static void Run() => Start(false);
     public static void Motion() => Start(true);
-
-    static void Start(bool motion)
+    public static void BakeFurinaAndRun()
     {
+        FurinaBake.Run();
+        Start(false, "Furina");
+    }
+    public static void RunRaiden() => Start(false, "Raiden");
+    public static void BakeRaidenAndRun()
+    {
+        RaidenBake.Run();
+        RunRaiden();
+    }
+    static string ActorId => SessionState.GetString(Key+".actor", "YaeMiko");
+    static bool IsRaiden => ActorId == "Raiden";
+
+    static void Start(bool motion, string id = "YaeMiko")
+    {
+        SessionState.SetString(Key+".actor",id);
         SessionState.SetBool(Key+".motion",motion);
         WardrobeMaterialAudit.Run();
+        if (IsRaiden || ActorId=="Furina") WardrobeMaterialAudit.CheckActor(ActorId);
         SessionState.SetBool(Key+".previousOptions",EditorSettings.enterPlayModeOptionsEnabled);
         EditorSettings.enterPlayModeOptionsEnabled=false;
         EditorSceneManager.OpenScene("Assets/Scenes/Main.unity");
@@ -64,7 +79,7 @@ public static class YaeMikoViewerSmoke
     {
         try
         {
-            if(EditorApplication.timeSinceStartup>deadline)throw new TimeoutException("Yae viewer stage "+stage);
+            if(EditorApplication.timeSinceStartup>deadline)throw new TimeoutException(ActorId+" viewer stage "+stage);
             if(!EditorApplication.isPlaying||Time.frameCount<4)return;
             if(error!=null)throw new Exception(error);
             var controller=UnityEngine.Object.FindObjectOfType<CameraController>();
@@ -77,20 +92,21 @@ public static class YaeMikoViewerSmoke
             }
             if(stage==0)
             {
-                Require(roster&&roster.GetComponentsInChildren<Button>().Length==4,"Four-character roster missing");
+                Require(roster && motionRoster.Distinct().All(id => roster.transform.Find(id)?.GetComponent<Button>()),
+                    "Required character buttons missing");
                 camera=controller.GetComponent<Camera>();
                 original=controller.rotateObject.Find("keQing2").gameObject;
                 originalRotation=original.transform.localRotation;
                 pipeline=GraphicsSettings.renderPipelineAsset;
                 quality=QualitySettings.renderPipeline;
                 canvas=GameObject.Find("WardrobeCanvas").GetComponent<Canvas>();
-                roster.transform.Find("YaeMiko").GetComponent<Button>().onClick.Invoke();
+                roster.transform.Find(ActorId).GetComponent<Button>().onClick.Invoke();
                 stage=1;frame=Time.frameCount;return;
             }
             var actor=UnityEngine.Object.FindObjectOfType<StarRailWardrobeActor>();
             if(stage==1)
             {
-                if(!actor||actor.characterId!="YaeMiko"||Time.frameCount<frame+4)return;
+                if(!actor||actor.characterId!=ActorId||Time.frameCount<frame+(IsRaiden?35:4))return;
                 Require(!original.activeInHierarchy&&actor.authoredRig&&actor.WearingStockings&&actor.Styles[actor.StyleIndex].pattern==KnitPattern.Plain,"Original outfit or actor state invalid");
                 Require(pipeline==GraphicsSettings.renderPipelineAsset&&quality==QualitySettings.renderPipeline,"Shared render pipeline changed");
                 Require(canvas&&canvas.gameObject.activeInHierarchy&&camera==controller.GetComponent<Camera>(),"Shared UI/camera missing");
@@ -98,36 +114,100 @@ public static class YaeMikoViewerSmoke
                 Require(renderer.bones.Length>=100&&renderer.sharedMesh.boneWeights.Length==renderer.sharedMesh.vertexCount,"Authored skinning lost");
                 if(actor.Idle)actor.ToggleIdle();
                 var sharedMaterials=renderer.sharedMaterials;
-                Require(sharedMaterials.All(m=>m&&m.shader.isSupported&&!ShaderUtil.ShaderHasError(m.shader)),"Invalid Yae materials");
+                Require(sharedMaterials.All(m=>m&&m.shader.isSupported&&!ShaderUtil.ShaderHasError(m.shader)),"Invalid "+ActorId+" materials");
                 var visible=actor.GetComponentsInChildren<Renderer>().Where(r=>r.enabled&&r.gameObject.activeInHierarchy).ToArray();
                 Bounds bounds=visible[0].bounds;foreach(var r in visible)bounds.Encapsulate(r.bounds);
                 var homePosition=camera.transform.position;var homeRotation=camera.transform.rotation;
                 Vector3 forward=camera.transform.forward;
                 float dist=bounds.size.y*.59f/Mathf.Tan(camera.fieldOfView*Mathf.Deg2Rad*.5f);
-                camera.transform.position=bounds.center-forward*dist;
-                Capture(camera,"classic",768,1024);
-                var focus=actor.transform.position+Vector3.up*.115f;
-                foreach(int angle in new[]{0,62,155})
+                if (ActorId=="Furina")
                 {
-                    var look=Quaternion.AngleAxis(angle,Vector3.up)*forward;
-                    camera.transform.position=focus-look*(.16f/Mathf.Tan(camera.fieldOfView*Mathf.Deg2Rad*.5f))+Vector3.up*.074f;
-                    camera.transform.LookAt(focus);
-                    Capture(camera,"feet"+angle,800,600);
+                    var label=canvas.transform.Find("Wardrobe/Identity/Actor").GetComponent<Text>();
+                    Require(label.text=="芙宁娜" && label.text.All(c=>label.font.HasCharacter(c)),"Missing name or glyph");
+                    camera.transform.position=actor.head.position+Vector3.up*.082f-forward*(.185f/Mathf.Tan(camera.fieldOfView*Mathf.Deg2Rad*.5f));
+                    Capture(camera,"icon",256,256);
+                    camera.transform.position=actor.transform.position+Vector3.up*.85f-forward*dist;
+                    Capture(camera,"classic",768,1024);
+                    actor.SelectStyle(-1);
+                    Capture(camera,"original",768,1024);
+                    var turn=Quaternion.AngleAxis(180,Vector3.up);
+                    camera.transform.SetPositionAndRotation(actor.transform.position+Vector3.up*.85f-turn*forward*dist,turn*homeRotation);
+                    Capture(camera,"back",768,1024);
+                    Require(actor.longHair && !actor.longHair.enabled, "Expected short hair by default");
+                    TestFurinaControls(actor);
+                    camera.transform.SetPositionAndRotation(actor.transform.position+Vector3.up*.85f-forward*dist,homeRotation);
+                    Capture(camera,"white-front",768,1024);
+                    camera.transform.SetPositionAndRotation(actor.transform.position+Vector3.up*.85f-turn*forward*dist,turn*homeRotation);
+                    Capture(camera,"white-back",768,1024);
+                    canvas.transform.Find("Wardrobe/Navigation/Outfit/蓝装").GetComponent<Button>().onClick.Invoke();
+                    Require(!actor.WearingWhite && !actor.longHair.enabled && renderer.sharedMaterials.SequenceEqual(sharedMaterials),
+                        "Blue outfit did not restore the original materials and short hair");
+                    canvas.transform.Find("Wardrobe/Navigation/Hairstyle/长发").GetComponent<Button>().onClick.Invoke();
+                    Capture(camera,"long-back",768,1024);
+                    var lockPixel=TestLongHair(actor);
+                    var side=Quaternion.AngleAxis(110,Vector3.up);
+                    camera.transform.SetPositionAndRotation(actor.transform.position+Vector3.up*1.1f-side*forward*dist*.63f,side*homeRotation);
+                    Capture(camera,"long-side",768,900);
+                    canvas.transform.Find("Wardrobe/Navigation/Hairstyle/短发").GetComponent<Button>().onClick.Invoke();
+                    camera.transform.SetPositionAndRotation(actor.transform.position+Vector3.up*.85f-turn*forward*dist,turn*homeRotation);
+                    Require(!actor.longHair.enabled && actor.Stockings.Pick(lockPixel).part?.renderer != actor.longHair,
+                        "Hidden long hair intercepted a pointer");
                 }
-                camera.transform.SetPositionAndRotation(bounds.center-forward*dist,homeRotation);
-                actor.SelectStyle(-1);
-                Capture(camera,"original",768,1024);
-                camera.transform.position=bounds.center+Vector3.up*bounds.size.y*.32f-forward*dist*.36f;
-                Capture(camera,"portrait",640,640);
-                var sun=UnityEngine.Object.FindObjectOfType<CharacterLight>().transform;
-                var rotation=sun.rotation;
-                foreach(int azimuth in new[]{-72,0,72,165})
+                else if (IsRaiden)
                 {
-                    sun.rotation=Quaternion.Euler(30,azimuth,0);
-                    actor.UpdateFace();
-                    Capture(camera,"sun"+azimuth,640,640);
+                    var label=canvas.transform.Find("Wardrobe/Identity/Actor").GetComponent<Text>();
+                    Require(label.text=="雷电将军" && label.text.All(c=>label.font.HasCharacter(c)),"Missing name or glyph");
+                    var center=actor.transform.position+Vector3.up*.89f;
+                    var focus=actor.transform.position+Vector3.up*.155f;
+                    camera.transform.position=focus-forward*(.21f/Mathf.Tan(camera.fieldOfView*Mathf.Deg2Rad*.5f));
+                    Capture(camera,"shoes",600,480);
+                    camera.transform.position=actor.head.position+Vector3.up*.069f-forward*(.205f/Mathf.Tan(camera.fieldOfView*Mathf.Deg2Rad*.5f));
+                    Capture(camera,"icon",256,256);
+                    camera.transform.position=center-forward*dist;
+                    Capture(camera,"classic",768,1024);
+                    var hips=actor.transform.position+Vector3.up*.95f;
+                    float close=.155f/Mathf.Tan(camera.fieldOfView*Mathf.Deg2Rad*.5f);
+                    foreach(int yaw in new[]{-43,43,0})
+                    {
+                        var angle=Quaternion.AngleAxis(yaw,Vector3.up);
+                        camera.transform.SetPositionAndRotation(hips-angle*forward*close,angle*homeRotation);
+                        Capture(camera,"coverage"+yaw,768,480);
+                    }
+                    camera.transform.SetPositionAndRotation(center-forward*dist,homeRotation);
+                    actor.SelectStyle(-1);
+                    Capture(camera,"original",768,1024);
+                    var turn=Quaternion.AngleAxis(180,Vector3.up);
+                    camera.transform.SetPositionAndRotation(center-turn*forward*dist,turn*homeRotation);
+                    Capture(camera,"back",768,1024);
+                    TestBraidTurn(actor,renderer);
                 }
-                sun.rotation=rotation;
+                else
+                {
+                    camera.transform.position=bounds.center-forward*dist;
+                    Capture(camera,"classic",768,1024);
+                    var focus=actor.transform.position+Vector3.up*.115f;
+                    foreach(int angle in new[]{0,62,155})
+                    {
+                        var look=Quaternion.AngleAxis(angle,Vector3.up)*forward;
+                        camera.transform.position=focus-look*(.16f/Mathf.Tan(camera.fieldOfView*Mathf.Deg2Rad*.5f))+Vector3.up*.074f;
+                        camera.transform.LookAt(focus);
+                        Capture(camera,"feet"+angle,800,600);
+                    }
+                    camera.transform.SetPositionAndRotation(bounds.center-forward*dist,homeRotation);
+                    actor.SelectStyle(-1);
+                    Capture(camera,"original",768,1024);
+                    camera.transform.position=bounds.center+Vector3.up*bounds.size.y*.32f-forward*dist*.36f;
+                    Capture(camera,"portrait",640,640);
+                    var sun=UnityEngine.Object.FindObjectOfType<CharacterLight>().transform;
+                    var rotation=sun.rotation;
+                    foreach(int azimuth in new[]{-72,0,72,165})
+                    {
+                        sun.rotation=Quaternion.Euler(30,azimuth,0);
+                        actor.UpdateFace();
+                        Capture(camera,"sun"+azimuth,640,640);
+                    }
+                    sun.rotation=rotation;
+                }
                 camera.transform.SetPositionAndRotation(homePosition,homeRotation);
                 int style=Array.FindIndex(actor.Styles,x=>x.HasHem);
                 Require(style>=0,"No selectable wardrobe style");
@@ -141,14 +221,14 @@ public static class YaeMikoViewerSmoke
                 var block=new MaterialPropertyBlock();renderer.GetPropertyBlock(block);
                 Require(block.GetVector("_Hose").x==6 && Mathf.Abs(block.GetVector("_Hose").z-.72f)<.001f,"Shared hosiery shader did not receive the cuff and gloss");
                 Require(block.GetTexture("_HosePattern") && block.GetTexture("_FiberTile"),"Weave or fiber missing");
-                camera.transform.position=bounds.center-forward*dist;
+                camera.transform.position=(IsRaiden ? actor.transform.position+Vector3.up*.89f : bounds.center)-forward*dist;
                 Capture(camera,"wardrobe",768,1024);
                 camera.transform.SetPositionAndRotation(homePosition,homeRotation);
                 TestOutfit(actor,camera);
                 TestFabric(actor,camera);
-                styles.Find("原始服装").GetComponent<Button>().onClick.Invoke();
+                styles.Find("Styles viewport/Styles content/"+actor.Styles[actor.StyleIndex].title).GetComponent<Button>().onClick.Invoke();
                 Require(actor.StyleIndex==-1&&renderer.sharedMaterials.SequenceEqual(sharedMaterials),"Original outfit did not restore");
-                Debug.Log("YAE_VIEWER PASS four-character roster, shared stage, rig, wardrobe, rendering");
+                Debug.Log(ActorId+" VIEWER PASS character roster, shared stage, rig, wardrobe, rendering");
                 roster.transform.Find("HuangQuan").GetComponent<Button>().onClick.Invoke();
                 stage=2;frame=Time.frameCount;return;
             }
@@ -162,13 +242,13 @@ public static class YaeMikoViewerSmoke
             if(stage==3)
             {
                 if(!actor||actor.characterId!="JinLiu"||Time.frameCount<frame+3)return;
-                roster.transform.Find("YaeMiko").GetComponent<Button>().onClick.Invoke();
+                roster.transform.Find(ActorId).GetComponent<Button>().onClick.Invoke();
                 stage=5;frame=Time.frameCount;return;
             }
             if(stage==5)
             {
-                if(!actor||actor.characterId!="YaeMiko"||Time.frameCount<frame+3)return;
-                Require(actor.StyleIndex==-1,"Returning to Yae lost outfit state");
+                if(!actor||actor.characterId!=ActorId||Time.frameCount<frame+3)return;
+                Require(actor.StyleIndex==-1,"Returning to "+ActorId+" lost outfit state");
                 roster.transform.Find("Keqing").GetComponent<Button>().onClick.Invoke();
                 stage=4;frame=Time.frameCount;return;
             }
@@ -176,7 +256,7 @@ public static class YaeMikoViewerSmoke
             {
                 if(actor)return;
                 Require(original.activeInHierarchy&&Quaternion.Angle(original.transform.localRotation,originalRotation)<.1f,"Default character failed to restore");
-                Debug.Log("YAE_FOUR_CHARACTER_REGRESSION PASS");
+                Debug.Log(ActorId+" SWITCH_BACK PASS");
                 Finish(0);
             }
         }
@@ -371,7 +451,7 @@ public static class YaeMikoViewerSmoke
             cloth?.body.Tick(dt);
         }
         void Mouse(Vector2 p, bool down, bool held, bool ui = false) =>
-            pointer.Invoke(controller, new object[] { p, ui, 0f, down, false, false, held, false, false, null, 1f/60, false });
+            pointer.Invoke(controller, new object[] { p, ui, down, false, false, held, false, false, null, 1f/60, false });
         try
         {
             camera.targetTexture = rt;
@@ -467,6 +547,245 @@ public static class YaeMikoViewerSmoke
         }
     }
 
+    static void TestFurinaControls(StarRailWardrobeActor actor)
+    {
+        var root=canvas.transform.Find("Wardrobe");
+        var nav=root.Find("Navigation");
+        var toggle=nav.Find("雨滴").GetComponent<Toggle>();
+        toggle.isOn=true;
+        nav.Find("雨滴/Settings").GetComponent<Button>().onClick.Invoke();
+        var rain=root.Find("Rain");
+        var sliders=rain.GetComponentsInChildren<Slider>();
+        Require(sliders.Length==6 && Shader.GetGlobalFloat("_WardrobeRain")==1,"Rain panel missing");
+        foreach(var control in sliders) control.value=75;
+        var drops=Shader.GetGlobalVector("_RainDrops");
+        var surface=Shader.GetGlobalVector("_RainSurface");
+        Require(drops.x<0 && drops.y==.75f && drops.z==.75f && surface==new Vector4(.75f,.75f,.75f,0),"Rain controls disconnected");
+        var position=camera.transform.position;
+        var rotation=camera.transform.rotation;
+        nav.Find("Hairstyle/长发").GetComponent<Button>().onClick.Invoke();
+        Require(actor.longHair.enabled && actor.StyleIndex==-1 && camera.transform.position==position &&
+            camera.transform.rotation==rotation && toggle.isOn && Shader.GetGlobalVector("_RainDrops")==drops,
+            "Changing hair reset the stage");
+        actor.SelectStyle(0);
+        var body=actor.fabricRenderers[0];
+        var blue=body.sharedMaterials;
+        nav.Find("Outfit/白装").GetComponent<Button>().onClick.Invoke();
+        Require(actor.WearingWhite && actor.longHair.enabled && actor.StyleIndex==0 &&
+            camera.transform.position==position && camera.transform.rotation==rotation && toggle.isOn &&
+            Shader.GetGlobalVector("_RainDrops")==drops && body.sharedMaterials.SequenceEqual(actor.whiteOutfit),
+            "White outfit did not preserve the stage");
+        for(int i=0;i<blue.Length;i++)
+        {
+            var white=actor.whiteOutfit[i];
+            Require(white.shader==blue[i].shader && white.GetTexture("_MainTex") &&
+                white.GetTexture("_MainTex")!=blue[i].GetTexture("_MainTex") &&
+                white.GetTexture("_MTSpecularRamp")==blue[i].GetTexture("_MTSpecularRamp") &&
+                white.GetVector("_WardrobeFill")==blue[i].GetVector("_WardrobeFill") &&
+                white.GetTexture("_LightMapTex")==blue[i].GetTexture("_LightMapTex"),"Invalid white outfit slot "+i);
+        }
+        nav.Find("Hairstyle/短发").GetComponent<Button>().onClick.Invoke();
+        actor.SelectStyle(-1);
+        Require(!actor.longHair.enabled && body.sharedMaterials.SequenceEqual(actor.whiteOutfit),"White outfit lost on style change");
+        nav.Find("Outfit/白装").GetComponent<Button>().onClick.Invoke();
+        Require(actor.longHair.enabled,"Expected white outfit to recall long hair");
+        Debug.Log("FURINA_OUTFIT PASS both hair lengths, materials, camera, style and rain");
+        rain.Find("恢复默认").GetComponent<Button>().onClick.Invoke();
+        Require(sliders.All(s=>s.value==100) && Shader.GetGlobalVector("_RainSurface")==new Vector4(1,1,1,0),
+            "Rain reset failed");
+        nav.Find("雨滴/Settings").GetComponent<Button>().onClick.Invoke();
+        toggle.isOn=false;
+        Debug.Log("FURINA_CONTROLS PASS hair, camera, style, six rain controls and reset");
+    }
+
+    static Vector2 TestLongHair(StarRailWardrobeActor actor)
+    {
+        var cloth=actor.Stockings;
+        var last=Vector2.zero;
+        void Step(){actor.Tick(1f/60);cloth.body.Tick(1f/60);}
+        foreach(var side in new[]{"L","R"})
+        {
+            var tip=actor.longHair.bones.Single(t=>t.name=="+HairB "+side+" A54");
+            var center=(Vector2)camera.WorldToScreenPoint(tip.position);
+            bool found=false;
+            for(int i=-4;i<=4 && !found;i++)
+            for(int j=-4;j<=4;j++)
+            {
+                var pixel=center+new Vector2(i,j)*camera.pixelHeight*.006f;
+                var hit=cloth.Pick(pixel);
+                if(hit.part?.renderer!=actor.longHair || !actor.TryBegin(camera,pixel))continue;
+                last=pixel;
+                var target=pixel+Vector2.right*(side=="L"?-80:80);
+                actor.Drag(target,true);
+                for(int k=0;k<24;k++)Step();
+                float shift=Vector3.Distance(cloth.body.Contact,hit.world);
+                actor.Drag(target,false);
+                for(int k=0;k<140;k++)Step();
+                float error=Vector3.Distance(cloth.body.Contact,hit.world);
+                Require(shift>.005f && error<.004f && !cloth.Held,"Long lock drag failed "+side+" shift="+shift+" error="+error);
+                Debug.Log("FURINA_LOCK PASS "+side+" shift="+shift+" error="+error);
+                found=true;
+                break;
+            }
+            Require(found,"Missing hair hits on "+side);
+        }
+        var wind=typeof(CharacterDrag).GetProperty("OutfitWind",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
+        var tails=actor.longHair.bones.Where(t=>t.name.EndsWith(" A54")).ToArray();
+        var root=actor.transform;
+        var rotation=root.localRotation;
+        var rest=tails.Select(t=>root.InverseTransformPoint(t.position)).ToArray();
+        wind.SetValue(cloth.body,1f);
+        for(int i=0;i<65;i++)Step();
+        Require(tails.Length==2 && tails.Select((t,i)=>Vector3.Distance(rest[i],root.InverseTransformPoint(t.position))).All(d=>d>.003f),
+            "Wind did not reach both long hair chains");
+        wind.SetValue(cloth.body,0f);
+        for(int i=1;i<=60;i++)
+        {
+            float yaw=90*Mathf.Sin(i*Mathf.PI/30);
+            root.localRotation=Quaternion.AngleAxis(yaw,Vector3.up)*rotation;
+            Step();
+            foreach(var tail in tails)
+                Require(root.InverseTransformPoint(tail.position).z < -.16f,"Hair swung through torso at frame "+i);
+        }
+        root.localRotation=rotation;
+        for(int i=0;i<150;i++)Step();
+        Require(tails.Select((t,i)=>Vector3.Distance(rest[i],root.InverseTransformPoint(t.position))).All(d=>d<.004f),
+            "Long hair did not settle after turning");
+        Debug.Log("FURINA_MOTION PASS wind, turn, clearance and recovery");
+        return last;
+    }
+
+    static void TestBraidTurn(StarRailWardrobeActor actor,SkinnedMeshRenderer renderer)
+    {
+        var root=actor.transform;
+        var rotation=root.localRotation;
+        var tip=renderer.bones.First(t=>t.name=="+HairB L B06");
+        var skins=actor.GetComponentsInChildren<SkinnedMeshRenderer>();
+        var recalculate=skins.Select(s=>s.forceMatrixRecalculationPerRender).ToArray();
+        void Step(){actor.Tick(1f/60);actor.Stockings.body.Tick(1f/60);}
+        for(int i=0;i<60;i++)Step();
+        var rest=root.InverseTransformPoint(tip.position);
+        try
+        {
+            foreach(var skin in skins)skin.forceMatrixRecalculationPerRender=true;
+            for(int i=1;i<=135;i++)
+            {
+                root.localRotation=Quaternion.AngleAxis(60*Mathf.Clamp01(i/15f),Vector3.up)*rotation;
+                Step();
+                if(i==15||i==22||i==35||i==135)
+                {
+                    float lag=Vector3.Distance(rest,root.InverseTransformPoint(tip.position));
+                    Debug.Log("RAIDEN_BRAID frame="+i+" lag="+lag);
+                    if(i==35)Require(lag>.04f && lag<.2f,"Braid lost its follow-through");
+                    if(i==135)Require(lag<.0025f,"Braid failed to settle");
+                    Capture(camera,"turn"+i,576,768);
+                }
+            }
+            TestRaidenSpin(actor,renderer);
+        }
+        finally
+        {
+            root.localRotation=rotation;
+            for(int k=0;k<skins.Length;k++)skins[k].forceMatrixRecalculationPerRender=recalculate[k];
+            actor.CancelGrip();
+            for(int i=0;i<120;i++)Step();
+        }
+    }
+
+    // Sweep both directions at 420 degrees/s. Check the posed surfaces, since
+    // an unobstructed joint does not imply clearance for the skinned strands.
+    static void TestRaidenSpin(StarRailWardrobeActor actor, SkinnedMeshRenderer skin)
+    {
+        var root=actor.transform;
+        var start=root.localRotation;
+        var mesh=skin.sharedMesh;
+        var bones=skin.bones;
+        var groups=mesh.boneWeights.Select(w=>bones[w.boneIndex0].name).ToArray();
+        var indices=mesh.triangles;
+        var pose=new Mesh();
+        var vertices=new List<Vector3>(mesh.vertexCount);
+        var chest=new List<int>();
+        var panels=new List<int>();
+        var front=new List<int>();
+        var back=new List<int>();
+        var cuffs=new List<int>();
+        var torso=groups.Select(n=>n.StartsWith("+Breast") || n=="Bip001 Spine2").ToArray();
+        var panel=groups.Select(n=>n.StartsWith("+SleeveB")).ToArray();
+        for(int i=0;i<indices.Length;i+=3)
+        {
+            int a=indices[i],b=indices[i+1],c=indices[i+2];
+            if(torso[a]&&torso[b]&&torso[c])chest.Add(i);
+            if(panel[a]&&panel[b]&&panel[c])panels.Add(i);
+        }
+        for(int i=0;i<groups.Length;i++)
+        {
+            string name=groups[i];
+            if(name.StartsWith("+HairS L"))front.Add(i);
+            if(name.StartsWith("+HairB L"))back.Add(i);
+            if(name.StartsWith("+ForearmArmTwist"))cuffs.Add(i);
+        }
+        Require(front.Count>0 && back.Count>0 && cuffs.Count>0 && chest.Count>0 && panels.Count>0,"Missing Raiden contact regions");
+        var rest=new Vector3[groups.Length];
+        var local=new Vector3[groups.Length];
+        var samples=front.Concat(back).Concat(cuffs).Concat(chest.Concat(panels)
+            .SelectMany(i=>new[]{indices[i],indices[i+1],indices[i+2]})).Distinct().ToArray();
+        float cuffDrift=0, panelDrift=0;
+        try
+        {
+            for(int frame=0;frame<=84;frame++)
+            {
+                float yaw=frame<=24?7*frame:frame<=60?168-7*(frame-24):-84+7*(frame-60);
+                root.localRotation=Quaternion.AngleAxis(yaw,Vector3.up)*start;
+                actor.Tick(1f/60);
+                actor.Stockings.body.Tick(1f/60);
+                skin.BakeMesh(pose);
+                pose.GetVertices(vertices);
+                var map=root.worldToLocalMatrix*skin.transform.localToWorldMatrix;
+                foreach(int k in samples)local[k]=map.MultiplyPoint3x4(vertices[k]);
+                if(frame==0)local.CopyTo(rest,0);
+                foreach(int k in cuffs)cuffDrift=Mathf.Max(cuffDrift,Vector3.Distance(rest[k],local[k]));
+                foreach(int i in panels)
+                    for(int k=i;k<i+3;k++)
+                        panelDrift=Mathf.Max(panelDrift,Vector3.Distance(rest[indices[k]],local[indices[k]]));
+                Check(front,chest,1,frame);
+                Check(back,panels,-1,frame);
+            }
+            Require(panelDrift<.003f && cuffDrift<.008f,"Excessive panel or cuff motion");
+            Debug.Log($"RAIDEN_SPIN PASS frames=85 panel={panelDrift:F5} cuff={cuffDrift:F5}");
+        }
+        finally
+        {
+            root.localRotation=start;
+            UnityEngine.Object.DestroyImmediate(pose);
+        }
+
+        void Check(List<int> hairs,List<int> faces,int side,int frame)
+        {
+            var candidates=new List<Vector3>(hairs.Count);
+            foreach(int k in hairs)
+                if(local[k].y<(side>0?1.47f:1.32f))candidates.Add(local[k]);
+            foreach(int i in faces)
+            {
+                Vector3 a=local[indices[i]],b=local[indices[i+1]],c=local[indices[i+2]];
+                Vector3 u=b-a,v=c-a;
+                float det=u.x*v.y-v.x*u.y;
+                if(Mathf.Abs(det)<1e-9f)continue;
+                float low=Mathf.Min(a.y,Mathf.Min(b.y,c.y)), high=Mathf.Max(a.y,Mathf.Max(b.y,c.y));
+                foreach(var point in candidates)
+                {
+                    if(point.y<low || point.y>high)continue;
+                    Vector3 d=point-a;
+                    float s=(d.x*v.y-d.y*v.x)/det;
+                    if(s<0 || s>1)continue;
+                    float t=(u.x*d.y-u.y*d.x)/det;
+                    if(t<0 || s+t>1)continue;
+                    float overlap=(s*u.z+t*v.z-d.z)*side;
+                    if(overlap>.001f)throw new InvalidOperationException($"Hair {point} crossed face {i} by {overlap:F4} on frame {frame}");
+                }
+            }
+        }
+    }
+
     // Find exposed points using the same skin and ray query as the player.
     // In particular, the screen centre must not pick the long hair through the face.
     static void TestOutfit(StarRailWardrobeActor actor, Camera view)
@@ -483,10 +802,18 @@ public static class YaeMikoViewerSmoke
         try
         {
             actor.SelectStyle(-1);
+            // Cancel clears additive transforms. Compare to the solved resting
+            // contact, including the clearance between the front lock and chest.
+            void RestStep(){actor.Tick(1f/60);cloth.body.Tick(1f/60);}
+            RestStep();
             mesh.BakeMesh(pose);
             var points=pose.vertices;
             var pivot=actor.transform.position+Vector3.up*.88f;
-            var targets=new[]{"+Fringe CF","+HairS L A6","+HairB L A55","+EardropS R","+HemF L","+SkirtS R B54",
+            bool raiden=actor.characterId=="Raiden";
+            bool furina=actor.characterId=="Furina";
+            var targets=furina ? new[]{"+Fringe CF","+HairS L","+HairS R","+HemB L","+BowknotF"} :
+                raiden ? new[]{"+Fringe CF","+HairB L B0","+HairS L","+HairS R","+HemB L","+ForearmArmTwist R","+BowknotB"} :
+                new[]{"+Fringe CF","+HairS L A6","+HairB L A55","+EardropS R","+HemF L","+SkirtS R B54",
                 "+SleeveB L","+ForearmArmTwist R","+ArmLetsS L","+BowknotS R","+PendantF","+LegBagS L","+LetF R"};
             foreach(var key in targets)
             {
@@ -525,6 +852,16 @@ public static class YaeMikoViewerSmoke
                 actor.Drag(pointer,true);
                 void Step(float dt){actor.Tick(dt);cloth.body.Tick(dt);}
                 for(int n=0;n<24;n++)Step(1f/60);
+                if(raiden && key=="+Fringe CF")
+                {
+                    var recalculate=mesh.forceMatrixRecalculationPerRender;
+                    var position=view.transform.position;
+                    mesh.forceMatrixRecalculationPerRender=true;
+                    view.transform.position=actor.head.position+Vector3.up*.069f-view.transform.forward*(.205f/Mathf.Tan(view.fieldOfView*Mathf.Deg2Rad*.5f));
+                    Capture(view,"fringe",512,512);
+                    view.transform.position=position;
+                    mesh.forceMatrixRecalculationPerRender=recalculate;
+                }
                 var moved=cloth.body.Contact;
                 actor.Drag(pointer,false);
                 for(int n=0;n<100;n++)Step(n%2==0?.027f:.012f);
@@ -533,12 +870,13 @@ public static class YaeMikoViewerSmoke
                 Debug.Log($"SOFT_DRAG {key} yaw={angle} pixel={pixel.x/view.pixelWidth:F4},{1-pixel.y/view.pixelHeight:F4} distance={distance:F5} error={error:F6}");
                 if(distance>.001f && distance<.59f && error<.0025f && !cloth.Held)passed++;
                 actor.CancelGrip();
+                RestStep();
             }
             Require(passed==targets.Length,"Incomplete secondary motion "+passed+"/"+targets.Length);
             // Verify both the paused pose and the dynamic wind channel without
             // involving the main camera's other actor.
-            var tail=bones.First(t=>t.name=="+HairB L A55");
-            var edge=bones.First(t=>t.name=="+SkirtS L B54");
+            var tail=bones.First(t=>t.name==(furina?"+HairS L B32":raiden?"+HairB L B06":"+HairB L A55"));
+            var edge=bones.First(t=>t.name==(furina?"+HemB L A75":raiden?"+HemB L B05":"+SkirtS L B54"));
             var rest=tail.position;
             var hem=edge.position;
             var wind=typeof(CharacterDrag).GetProperty("OutfitWind",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
@@ -637,7 +975,7 @@ public static class YaeMikoViewerSmoke
                 }
                 renderer.GetPropertyBlock(block);
                 Require(!cloth.Held && cloth.Count==0 && block.GetFloat("_KnitEnabled")==0,"Release did not settle");
-                Debug.Log("YAE_DRAPE PASS "+side+" lift="+lifted+" settled without damage");
+                Debug.Log(actor.characterId+" DRAPE PASS "+side+" lift="+lifted+" settled without damage");
                 // Move slightly inside the silhouette for the destructive tug.
                 start-=delta*.15f;
                 Require(cloth.Pick(start).cloth && actor.TryBegin(camera,start),"Re-grip failed");
@@ -657,7 +995,9 @@ public static class YaeMikoViewerSmoke
                 var style = actor.StyleIndex;
                 actor.SelectStyle(-1);
                 actor.CancelGrip();
-                Require(!renderer.HasPropertyBlock() && !actor.WearingStockings,"Original outfit still has cloth");
+                renderer.GetPropertyBlock(block);
+                Require(!actor.WearingStockings && !cloth.Pick(start).cloth && block.GetFloat("_KnitEnabled")==0 &&
+                    block.GetVector("_Hose").y==0,"Deselected stockings still active");
                 Require(!renderer.GetComponentsInChildren<MeshRenderer>().Any(r=>r.enabled),"Threads visible through original outfit");
                 actor.SelectStyle(style);
                 Require(renderer.HasPropertyBlock(),"Stockings did not reappear");
@@ -665,7 +1005,7 @@ public static class YaeMikoViewerSmoke
             }
             Require(cloth.Count==0,"Damage did not clear");
         }
-        Debug.Log("YAE_FABRIC_RAYCAST PASS both sides, cuff, stretch, tear, undo, repair");
+        Debug.Log(actor.characterId+" FABRIC_RAYCAST PASS both sides, cuff, stretch, tear, undo, repair");
     }
     static void Capture(Camera camera,string id,int width,int height,string directory="Logs")
     {
@@ -676,7 +1016,7 @@ public static class YaeMikoViewerSmoke
         {
             camera.targetTexture=rt;camera.Render();RenderTexture.active=rt;
             tex.ReadPixels(new Rect(0,0,width,height),0,0);tex.Apply();
-            File.WriteAllBytes(Path.Combine(directory,"silk-yae-"+id+".png"),tex.EncodeToPNG());
+            File.WriteAllBytes(Path.Combine(directory,(ActorId=="Furina" ? "silk-furina-" : IsRaiden ? "silk-raiden-" : "silk-yae-")+id+".png"),tex.EncodeToPNG());
         }
         finally{camera.targetTexture=previous;RenderTexture.active=active;RenderTexture.ReleaseTemporary(rt);UnityEngine.Object.Destroy(tex);}
     }

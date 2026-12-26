@@ -36,19 +36,33 @@ public sealed class HosieryStyle
     public float elasticity, tearSize;
     public Texture2D weave;
     public Texture2D preview;
-    public bool HasHem => pattern == KnitPattern.ThighHigh;
-    // Reference welt height for a 1.7 m rig, in bind-space metres.
-    public const float ThighHem = .666f;
+    public bool HasHem => pattern == KnitPattern.ThighHigh || hemTop>0;
+    // Adjust the default fit across height charts without scaling the drag limits.
+    internal const float ThighHemFit = 1.03f;
+    internal const float ReferenceThighHem = .666f; // 1.7 m rig, bind-space metres
+    public const float ThighHem = ReferenceThighHem * ThighHemFit;
     // A short character needs the welt lower in absolute terms. Wardrobes that
     // wrap a scaled rig overwrite this on their own copy of the presets, so the
     // shared asset stays untouched and legacy presets fall back to the constant.
     [NonSerialized] public float hemTop;
+    [NonSerialized] internal bool fittedCuff;
+    // Full-length presets continue above the mesh join, under the costume.
+    internal bool FullLength => hemTop>0 && pattern!=KnitPattern.ThighHigh;
     public float Top => HasHem ? (hemTop > 0 ? hemTop : ThighHem) : 1f;
+    // The upper edge of the full-length pair is tucked under the costume.
+    // Include the exposed fabric just below it as a vertical drag handle.
+    internal float GripLength => pattern!=KnitPattern.ThighHigh && hemTop>0 ? .119f : .0645f;
     // Presets are plain serializable data, so a wardrobe can own a scaled copy
     // without touching the shared collection asset.
     public HosieryStyle Clone() => (HosieryStyle)MemberwiseClone();
     internal float HemHeight(float side, Vector2 offsets) =>
         HasHem ? Top + (side > 0 ? offsets.y : offsets.x) : Top;
+
+    internal float LocalHem(float side, float u, Vector2 offsets, Vector4 grip)
+    {
+        float ring = HemHeight(side, offsets);
+        return ring + GripOffset(side, u, grip) + (fittedCuff ? YaeStockings.Drape(u, side, Top, ring) : 0);
+    }
 
     // Same smooth angular falloff as the material. U wraps at the back seam.
     internal static float HemArc(float side, float u, Vector4 grip)
@@ -122,7 +136,7 @@ public sealed class HosieryStyle
             - .0010f * HemBell(q - .47f, .14f));
     }
 
-    static float HemBell(float x, float width) => 1 - Mathf.SmoothStep(0, 1, Mathf.Abs(x) / width);
+    internal static float HemBell(float x, float width) => 1 - Mathf.SmoothStep(0, 1, Mathf.Abs(x) / width);
 
     // Match HoseHemRelief in Stocking.hlsl so the ray meets the displaced silhouette.
     internal static float HemRelief(float depth, float y, float gather, float arc, float tension)
@@ -150,7 +164,8 @@ public sealed class HosieryStyle
 
     // A pinch spans several strands, including the gaps in a fishnet weave.
     // StockingSurface checks the garment mask and actual tears separately.
-    public bool Covers(Vector4 p, Vector2 offsets = default) => p.y <= HemHeight(p.w, offsets);
+    public bool Covers(Vector4 p, Vector2 offsets = default) =>
+        p.y <= (fittedCuff ? LocalHem(p.w, StockingDamage.U(p), offsets, default) : HemHeight(p.w, offsets));
 }
 
 [CreateAssetMenu(menuName = "Character/Hosiery collection")]
@@ -186,7 +201,19 @@ public sealed class Wardrobe
     readonly Vector2[] hems;
     internal const float AnkleHemReference = .15f, HighHemReference = .74f;
     // Scaled per character so the same drag range works on a short rig.
-    internal readonly float AnkleHem = AnkleHemReference, HighHem = HighHemReference;
+    internal readonly float AnkleHem = AnkleHemReference;
+    readonly float highHem;
+    internal float HighHem => Current.FullLength ? Current.Top : highHem;
+    readonly Vector2 bootTops;
+    internal YaeStockings Fitted { get; private set; }
+    internal TideStockings Tide { get; }
+    internal bool CanSlipOff(float side) => Tide?.Unshod(side) ?? (Fitted==null || Fitted.Unshod(side));
+    internal float LowerHem(float side)
+    {
+        if(Tide!=null) return Tide.Limit(side);
+        if(Fitted==null) return Mathf.Max(AnkleHem,side<0 ? bootTops.x : bootTops.y);
+        return Fitted.Limit(side);
+    }
     internal Vector2 HemOffsets => hems[Index];
     internal float HemHeight(float side) => Current.HemHeight(side, HemOffsets);
     public readonly HosieryStyle[] styles;
@@ -194,12 +221,19 @@ public sealed class Wardrobe
     public float Gloss => gloss[Index];
     public HosieryStyle Current => styles[Index];
 
-    public Wardrobe(StockingDamage damage, StockingPatch patch, float hemScale = 1f)
+    public Wardrobe(StockingDamage damage, StockingPatch patch, float hemScale = 1f, Vector2 bootTops = default)
+        : this(damage,patch,hemScale,bootTops,null) {}
+
+    internal Wardrobe(StockingDamage damage,StockingPatch patch,float hemScale,Vector2 bootTops,YaeStockings fitted,TideStockings tide=null)
     {
+        highHem=HighHemReference;
+        Fitted=fitted;
+        Tide=tide;
+        this.bootTops = bootTops;
         this.damage = damage;
         this.patch = patch;
         styles = Resources.Load<HosieryCollection>("Stockings/Wardrobe").styles;
-        if (hemScale != 1f)
+        if (hemScale != 1f || fitted!=null || tide!=null)
         {
             // The welt is authored against a 1.7 m rig. A shorter character owns
             // private copies so the shared preset asset keeps its reference values.
@@ -207,11 +241,14 @@ public sealed class Wardrobe
             for (int i = 0; i < styles.Length; i++)
             {
                 scaled[i] = styles[i].Clone();
+                scaled[i].fittedCuff = fitted != null || tide != null;
                 if (scaled[i].HasHem) scaled[i].hemTop = HosieryStyle.ThighHem * hemScale;
+                else if(fitted!=null) scaled[i].hemTop=fitted.FullTop;
+                else if(tide!=null) scaled[i].hemTop=TideStockings.FullTop;
             }
             styles = scaled;
             AnkleHem = AnkleHemReference * hemScale;
-            HighHem = HighHemReference * hemScale;
+            highHem = fitted==null ? HighHemReference*hemScale : YaeLegMesh.Hem;
         }
         tears = new List<TearProfile>[styles.Length];
         gloss = new float[styles.Length];
@@ -223,6 +260,42 @@ public sealed class Wardrobe
         }
 
         Apply();
+    }
+
+    // Hand off just the pattern data when unloading a stage. Keeping the old
+    // Wardrobe alive would also retain its mesh, GPU atlas and bone references.
+    internal sealed class Memory
+    {
+        internal readonly List<TearProfile>[] tears;
+        internal readonly float[] gloss;
+        internal readonly Vector2[] hems;
+        internal readonly int index;
+
+        internal Memory(Wardrobe wardrobe)
+        {
+            wardrobe.StoreTears();
+            index = wardrobe.Index;
+            tears = wardrobe.tears;
+            gloss = wardrobe.gloss;
+            hems = wardrobe.hems;
+        }
+    }
+
+    internal void Restore(Memory saved)
+    {
+        Array.Copy(saved.gloss, gloss, gloss.Length);
+        Array.Copy(saved.hems, hems, hems.Length);
+        Array.Copy(saved.tears, tears, tears.Length);
+        Index = saved.index;
+        damage.Style = Current;
+        damage.Load(tears[Index]);
+        Apply();
+    }
+
+    void StoreTears()
+    {
+        tears[Index].Clear();
+        tears[Index].AddRange(damage.Tears);
     }
 
     public void Select(int index)
@@ -237,9 +310,9 @@ public sealed class Wardrobe
             patch.SetHemState(offsets, Vector4.zero);
             return;
         }
-        tears[Index].Clear();
-        tears[Index].AddRange(damage.Tears);
+        StoreTears();
         Index = index;
+        StopAtShoe();
         damage.Style = Current;
         damage.Load(tears[index]);
         Apply();
@@ -247,10 +320,26 @@ public sealed class Wardrobe
 
     internal void SlideHem(float side, float height)
     {
-        SetHemOffset(side, Mathf.Clamp(height, AnkleHem, HighHem) - Current.Top);
+        SetHemOffset(side, Mathf.Clamp(height, LowerHem(side), HighHem) - Current.Top);
     }
 
-    internal void RemoveStocking(float side) => SetHemOffset(side, -1f);
+    internal void RemoveStocking(float side)
+    {
+        if(CanSlipOff(side)) SetHemOffset(side,-1f);
+    }
+
+    internal void StopAtShoe()
+    {
+        if(Fitted==null && Tide==null) return;
+        Vector2 offsets=HemOffsets;
+        for(int i=0;i<2;i++)
+        {
+            float side=i==0 ? -1 : 1;
+            if(!CanSlipOff(side) && offsets[i]!=-1)
+                offsets[i]=Mathf.Max(offsets[i],LowerHem(side)-Current.Top);
+        }
+        hems[Index]=offsets;
+    }
 
     void SetHemOffset(float side, float offset)
     {

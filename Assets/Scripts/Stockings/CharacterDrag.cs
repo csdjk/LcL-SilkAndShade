@@ -4,11 +4,14 @@ using UnityEngine;
 public sealed class CharacterDrag
 {
     readonly Transform root;
+    internal Transform Root => root;
     readonly CharacterPosePreview posePreview;
     internal readonly StockingLegReaction stockingLegs;
     internal readonly List<Transform> handBones = new List<Transform>();
     public bool ShowingTPose => posePreview != null && posePreview.Showing;
+    internal Transform Head => bones["Head"];
     readonly Dictionary<string, Transform> bones = new Dictionary<string, Transform>();
+    internal Transform Joint(string name) => bones[name];
     readonly Dictionary<Transform, Pose> saved = new Dictionary<Transform, Pose>();
     readonly List<Chain> chains = new List<Chain>();
     public readonly SkirtSimulation skirt;
@@ -35,15 +38,21 @@ public sealed class CharacterDrag
 
     internal void BindBodice(StockingSurface surface)
     {
-        if (skirt != null)
+        if (surface.Tide)
+        {
+            Bodice = new BodiceMotion(root, bones["Bip001Spine2"], bones["Bone_Chest001_L"],
+                bones["Bone_Chest001_R"], surface, bones["Bone_Piao031_L"], bones["Bone_Piao031_R"]);
+        }
+        else if (skirt != null)
         {
             Bodice = new BodiceMotion(root, bones["Chest"], 1.16f, .115f, 27);
             Bodice.Bind(surface.body, true);
             Bodice.Bind(surface.hair);
         }
-        else if (outfit != null)
+        else if (outfit != null && bones.TryGetValue("+Breast L A01", out var left)
+                 && bones.TryGetValue("+Breast R A01", out var right))
         {
-            Bodice = new BodiceMotion(root, bones["Bip001 Spine2"], bones["+Breast L A01"], bones["+Breast R A01"], surface.body);
+            Bodice = new BodiceMotion(root, bones["Bip001 Spine2"], left, right, surface);
         }
     }
 
@@ -57,7 +66,7 @@ public sealed class CharacterDrag
     }
 
     // Apply authored Bip secondary motion on top of the actor's idle pose.
-    internal CharacterDrag(Transform actor, Transform[] rig, StockingSurface.Part part)
+    internal CharacterDrag(Transform actor, Transform[] rig, StockingSurface surface)
     {
         root = actor;
         foreach (var bone in rig) if (bone) bones[bone.name] = bone;
@@ -70,7 +79,33 @@ public sealed class CharacterDrag
             bones["Foot"+side]=bones[prefix+"Foot"];
         }
         stockingLegs = new StockingLegReaction(actor,bones);
-        if (part != null) outfit = new OutfitDynamics(root, bones, part);
+        if (surface != null) outfit = new OutfitDynamics(root, bones, surface);
+    }
+
+    internal CharacterDrag(Transform actor, StockingSurface.Part tidePart)
+    {
+        root = actor;
+        foreach (var t in tidePart.renderer.bones) bones[t.name] = t;
+        // Both Tide rigs share the Bip001 naming; the leg reaction supports
+        // dragging the woven stocking on Katixiya as well as Fleurdelys.
+        if (bones.TryGetValue("Bip001Pelvis", out var pelvis) &&
+            bones.TryGetValue("Bip001LThigh", out var lThigh) &&
+            bones.TryGetValue("Bip001LCalf", out var lCalf) &&
+            bones.TryGetValue("Bip001LFoot", out var lFoot) &&
+            bones.TryGetValue("Bip001RThigh", out var rThigh) &&
+            bones.TryGetValue("Bip001RCalf", out var rCalf) &&
+            bones.TryGetValue("Bip001RFoot", out var rFoot))
+        {
+            bones["Hips"] = pelvis;
+            bones["ThighL"] = lThigh;
+            bones["KneeL"] = lCalf;
+            bones["FootL"] = lFoot;
+            bones["ThighR"] = rThigh;
+            bones["KneeR"] = rCalf;
+            bones["FootR"] = rFoot;
+            stockingLegs = new StockingLegReaction(root, bones);
+        }
+        outfit = new OutfitDynamics(root, bones, null, tidePart);
     }
 
     public CharacterDrag(Transform actor)
@@ -233,7 +268,7 @@ public sealed class CharacterDrag
             return;
         if (skirt == null)
         {
-            stockingLegs.Apply(this,dt);
+            stockingLegs?.Apply(this,dt);
             Bodice?.Tick(dt, this);
             outfit?.Tick(this, dt, OutfitWind);
             return;

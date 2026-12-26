@@ -17,7 +17,6 @@ public static class StarRailWardrobeBake
     public static void Run()
     {
         if (!Directory.Exists(Root)) throw new InvalidOperationException("Import the local Star Rail resources first.");
-        PatchShader();
         Directory.CreateDirectory(Generated);
         Directory.CreateDirectory(Catalog + "Adapted");
         Directory.CreateDirectory(Sources);
@@ -38,6 +37,7 @@ public static class StarRailWardrobeBake
             if (!source) throw new InvalidDataException("Missing prefab: " + sourcePath);
             Bake(source, id);
         }
+        AssetDatabase.SaveAssets();
         Validate();
         foreach (string id in Ids)
         {
@@ -49,41 +49,96 @@ public static class StarRailWardrobeBake
                 if (!string.IsNullOrEmpty(error)) throw new InvalidDataException(error);
             }
         }
-        bool hasYae=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/AssetsRaw/YaeMiko/Resources/StarRail/Adapted/YaeMiko.prefab");
-        File.WriteAllText(Catalog + "Catalog.json", hasYae ? "{\"ids\":[\"HuangQuan\",\"JinLiu\",\"YaeMiko\"]}" : "{\"ids\":[\"HuangQuan\",\"JinLiu\"]}");
+        RegisterActors(Ids);
         AssetDatabase.Refresh();
         AssetDatabase.SaveAssets();
         Debug.Log("STAR_RAIL_BAKE PASS");
     }
 
-    static void PatchShader()
-    {
-        string path = Root + "Shaders/Actor/ToonFabric.shader";
-        string sourcePath = Root + "Shaders/Actor/Toon.shader";
-        string shader = File.ReadAllText(sourcePath).Replace("Shader \"LcL/StarRail/ToonBody\"", "Shader \"LcL/StarRail/ToonBodyFabric\"");
+    [Serializable] sealed class Roster { public string[] ids; }
 
-        string Replace(string text, string old, string replacement)
+    // A bake owns only its own entries. Keep the ordering of other registered actors.
+    internal static void RegisterActors(params string[] added)
+    {
+        const string path = Catalog + "Catalog.json";
+        bool exists = File.Exists(path);
+        var roster = exists ? JsonUtility.FromJson<Roster>(File.ReadAllText(path))
+                            : new Roster { ids = Array.Empty<string>() };
+        if (roster?.ids == null) throw new InvalidDataException("Invalid character catalog: " + path);
+        // Recover the original lineup on a fresh checkout with local prefabs.
+        var prior = exists ? roster.ids : Ids.Concat(new[] { "YaeMiko", "Raiden", "Furina" })
+            .Where(id => Resources.Load<GameObject>("StarRail/Adapted/" + id));
+        var ids = prior.Concat(added).Distinct(StringComparer.Ordinal).ToArray();
+        foreach (string id in ids)
         {
-            if (!text.Contains(old)) throw new InvalidDataException("Star Rail shader layout changed: " + old);
-            return text.Replace(old, replacement);
+            if (string.IsNullOrEmpty(id) || id == "Keqing" || !id.All(c => char.IsLetterOrDigit(c) || c == '_'))
+                throw new InvalidDataException("Invalid character ID: " + id);
+            var prefab = Resources.Load<GameObject>("StarRail/Adapted/" + id);
+            if (!prefab || !prefab.TryGetComponent<StarRailWardrobeActor>(out var actor) || actor.characterId != id)
+                throw new InvalidDataException("Missing or mismatched wardrobe actor: " + id);
         }
-        if (!shader.Contains("StarRailFabric.hlsl")) { shader = Replace(shader, "_BaseMap (\"Base Texture\", 2D) = \"white\" { }",
-            "_BaseMap (\"Base Texture\", 2D) = \"white\" { }\n        [HideInInspector]_SRFabricParams (\"Fabric\", Vector) = (0,0,0,0)\n        [HideInInspector]_SRFabricColor (\"Dye\", Color) = (1,1,1,1)\n        [HideInInspector]_SRFabricTrim (\"Trim\", Color) = (1,1,1,1)\n        [HideInInspector]_SRFabricTop (\"Coverage\", Float) = 0.54");
-        shader = Replace(shader, "float4 _BaseMap_ST;",
-            "float4 _BaseMap_ST;\n            float4 _SRFabricParams, _SRFabricColor, _SRFabricTrim;\n            float _SRFabricTop;");
-        shader = Replace(shader, "float2 uv2 : TEXCOORD1;", "float2 uv2 : TEXCOORD1;\n                float4 fabric : TEXCOORD2;");
-        shader = Replace(shader, "float3 positionWS : TEXCOORD2;", "float3 positionWS : TEXCOORD2;\n                float4 fabric : TEXCOORD8;");
-        shader = Replace(shader, "output.color = input.color;", "output.color = input.color;\n                output.fabric = input.fabric;");
-        shader = Replace(shader, "half4 albedo = baseMap * baseColor;", "half4 albedo = baseMap * baseColor;\n                albedo.rgb = StarRailFabric(albedo.rgb, input.fabric, input.normalWS, input.viewDirWS, _SRFabricParams, _SRFabricColor, _SRFabricTrim, _SRFabricTop);");
-        shader = Replace(shader, "#include \"Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl\"",
-            "#include \"Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl\"\n            #include \"Assets/Shaders/Libs/StarRailFabric.hlsl\"");
+        if (exists && roster.ids.SequenceEqual(ids)) return;
+        roster.ids = ids;
+        Directory.CreateDirectory(Catalog);
+        File.WriteAllText(path, JsonUtility.ToJson(roster));
+    }
+
+    static T Save<T>(T asset, string path) where T : UnityEngine.Object
+    {
+        var old = AssetDatabase.LoadAssetAtPath<T>(path);
+        if (!old)
+        {
+            AssetDatabase.CreateAsset(asset,path);
+            return asset;
         }
-        shader = Replace(shader, "[HideInInspector]_SRFabricTop (\"Coverage\", Float) = 0.54",
-            "[HideInInspector]_SRFabricTop (\"Coverage\", Float) = 0.54\n        [HideInInspector]_SRFabricHems (\"Hems\", Vector) = (0,0,0,0)\n        [HideInInspector]_SRFabricGrip (\"Grip\", Vector) = (0,0,0,0)");
-        shader = Replace(shader, "float _SRFabricTop;", "float _SRFabricTop;\n            float4 _SRFabricHems, _SRFabricGrip;");
-        shader = Replace(shader, "_SRFabricTrim, _SRFabricTop);", "_SRFabricTrim, _SRFabricTop, _SRFabricHems, _SRFabricGrip, srFabricOpacity);");
-        File.WriteAllText(path, shader);
-        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+        // CopySerialized can retain the previous native vertex buffer when
+        // the number of vertices changes. Replace all streams on the same GUID.
+        if (asset is Mesh src && old is Mesh dst)
+        {
+            dst.Clear(false);
+            dst.indexFormat = src.indexFormat;
+            dst.vertices = src.vertices;
+            dst.normals = src.normals;
+            dst.tangents = src.tangents;
+            dst.colors32 = src.colors32;
+            dst.uv = src.uv;
+            dst.uv2 = src.uv2;
+            var chart = new List<Vector4>();
+            src.GetUVs(2,chart);
+            if (chart.Count>0) dst.SetUVs(2,chart);
+            dst.bindposes = src.bindposes;
+            dst.boneWeights = src.boneWeights;
+            dst.subMeshCount = src.subMeshCount;
+            for (int i=0; i<src.subMeshCount; i++) dst.SetTriangles(src.GetTriangles(i),i);
+            dst.bounds = src.bounds;
+        }
+        else EditorUtility.CopySerialized(asset,old);
+        EditorUtility.SetDirty(old);
+        UnityEngine.Object.DestroyImmediate(asset);
+        return old;
+    }
+
+    static TextAsset WriteSurface(Mesh mesh, string id)
+    {
+        var chart = new List<Vector4>();
+        mesh.GetUVs(2,chart);
+        var indices = mesh.triangles;
+        if (chart.Count != mesh.vertexCount || indices.Any(i => i<0 || i>=chart.Count))
+            throw new InvalidDataException($"{id} chart={chart.Count} vertices={mesh.vertexCount} maxIndex={indices.Max()}");
+        string path = Generated + id + "Surface.bytes";
+        using (var writer = new BinaryWriter(File.Create(path)))
+        {
+            writer.Write(StockingSurface.Format);
+            // Coverage is isolated by the leg submesh, with no shared atlas
+            // pixels from boots, clasps or the coat to mask a second time.
+            writer.Write(1); writer.Write(1); writer.Write((byte)1);
+            writer.Write(mesh.vertexCount); writer.Write(indices.Length);
+            writer.Write(new byte[indices.Length / 3 * 2]);
+            StockingGrid.Bake(writer,1,chart.ToArray(),indices);
+        }
+        AssetDatabase.ImportAsset(path,ImportAssetOptions.ForceSynchronousImport);
+        Debug.Log($"STAR_RAIL_SURFACE {id} left={chart.Count(v=>v.w<0)} right={chart.Count(v=>v.w>0)}");
+        return AssetDatabase.LoadAssetAtPath<TextAsset>(path);
     }
 
     static void Bake(GameObject source, string id)
@@ -93,100 +148,59 @@ public static class StarRailWardrobeBake
         try
         {
             var filters = root.GetComponentsInChildren<MeshFilter>(true);
-            var positions = filters.SelectMany(filter => filter.sharedMesh.vertices.Select(v =>
-                root.transform.InverseTransformPoint(filter.transform.TransformPoint(v)))).ToArray();
-            if (positions.Length == 0) throw new InvalidDataException(id + " has no mesh data");
-            float bottom = positions.Min(v => v.y), top = positions.Max(v => v.y);
-            float height = top - bottom;
-            if (height < .1f) throw new InvalidDataException(id + " invalid height");
             var face = root.transform.Find("Face").GetComponent<MeshRenderer>().bounds;
-            Vector3 center = root.transform.InverseTransformPoint(face.center);
-            float neckY = center.y - face.extents.y * 1.05f;
-            Transform Joint(string name, Transform parent, Vector3 p)
-            {
-                var t = new GameObject(name).transform;
-                t.SetParent(parent, false);
-                t.position = root.transform.TransformPoint(p);
-                return t;
-            }
-            var hips = Joint("PreviewRoot", root.transform, new Vector3(0, bottom + height * .48f, 0));
-            var chest = Joint("PreviewChest", hips, new Vector3(0, bottom + height * .68f, 0));
-            var head = Joint("PreviewHead", chest, new Vector3(center.x, neckY, center.z));
-            Transform[] bones = { hips, chest, head };
-            var cloth = new List<SkinnedMeshRenderer>();
+            var actor = root.AddComponent<StarRailWardrobeActor>();
+            actor.characterId = id;
+            var rig = new StarRailRig(actor,root.transform.InverseTransformPoint(face.center)-Vector3.up*face.extents.y*1.05f);
+            var bones = rig.Bones;
             foreach (var filter in filters)
             {
                 var renderer = filter.GetComponent<MeshRenderer>();
-                if (!renderer || !filter.sharedMesh) continue;
-                string part = filter.name;
-                var mesh = UnityEngine.Object.Instantiate(filter.sharedMesh);
-                mesh.name = id + "_" + part;
-                var vertices = mesh.vertices;
-                var weights = new BoneWeight[vertices.Length];
-                var chart = new List<Vector4>(vertices.Length);
-                bool facePart = part == "Face" || part == "Face2" || part == "Eye";
-                bool hair = part.StartsWith("Hair", StringComparison.Ordinal);
-                bool body = part == "Body";
-                for (int i = 0; i < vertices.Length; i++)
-                {
-                    Vector3 p = root.transform.InverseTransformPoint(filter.transform.TransformPoint(vertices[i]));
-                    float y = (p.y - bottom) / height;
-                    float upper = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.49f, .73f, y));
-                    float h = facePart ? 1 : hair ?
-                        Mathf.SmoothStep(0, 1, Mathf.InverseLerp(neckY - .16f, neckY + .04f, p.y)) :
-                        Mathf.SmoothStep(0, 1, Mathf.InverseLerp(neckY + .02f, neckY + .12f, p.y));
-                    var ranked = new[] { (index:0, weight:(1-upper)*(1-h)),
-                        (index:1, weight:upper*(1-h)), (index:2, weight:h) }
-                        .OrderByDescending(w => w.weight).ToArray();
-                    weights[i] = new BoneWeight
-                    {
-                        boneIndex0 = ranked[0].index, weight0 = ranked[0].weight,
-                        boneIndex1 = ranked[1].index, weight1 = ranked[1].weight,
-                        boneIndex2 = ranked[2].index, weight2 = ranked[2].weight
-                    };
-                    float legX = p.x - Mathf.Sign(p.x) * .075f;
-                    float angle = Mathf.Atan2(p.z, legX) / (2 * Mathf.PI) + .5f;
-                    chart.Add(new Vector4(angle, y, y, body ? Mathf.Sign(p.x) : 0));
-                }
-                mesh.boneWeights = weights;
-                mesh.bindposes = bones.Select(b => b.worldToLocalMatrix * filter.transform.localToWorldMatrix).ToArray();
-                mesh.SetUVs(2, chart);
-                string meshPath = Generated + id + "_" + part + ".asset";
-                var old = AssetDatabase.LoadAssetAtPath<Mesh>(meshPath);
-                if (old)
-                {
-                    EditorUtility.CopySerialized(mesh, old);
-                    EditorUtility.SetDirty(old);
-                    UnityEngine.Object.DestroyImmediate(mesh);
-                    mesh = old;
-                }
-                else AssetDatabase.CreateAsset(mesh, meshPath);
+                if (!renderer || !filter.sharedMesh || filter.sharedMesh.subMeshCount!=1 ||
+                    filter.transform.localToWorldMatrix != root.transform.localToWorldMatrix)
+                    throw new InvalidDataException("Unexpected capture layout: "+id+"/"+filter.name);
+                var bounds = filter.sharedMesh.bounds;
+                var mesh = rig.Skin(UnityEngine.Object.Instantiate(filter.sharedMesh),filter.name);
+                mesh.name = id + "_" + filter.name;
                 var materials = renderer.sharedMaterials;
                 var shadow = renderer.shadowCastingMode;
-                var receive = renderer.receiveShadows;
+                bool receive = renderer.receiveShadows;
                 var go = filter.gameObject;
                 UnityEngine.Object.DestroyImmediate(renderer);
                 UnityEngine.Object.DestroyImmediate(filter);
                 var skin = go.AddComponent<SkinnedMeshRenderer>();
-                skin.sharedMesh = mesh;
+                if (go.name=="Body")
+                {
+                    var knit = new Material(Shader.Find("LcL/ToonBody")) { name = id + "_Knit" };
+                    knit.SetFloat("_WardrobePart",1);
+                    // Alpha in a Star Rail diffuse atlas is not an emission mask.
+                    knit.SetFloat("_MainTexAlphaUse",0);
+                    // Only the upper, partially boot-covered panel is visible on these rigs.
+                    knit.SetFloat("_SpecMulti3",.16f);
+                    knit.SetFloat("_Shininess3",12.5f);
+                    knit.SetFloat("_OutlineWidth",.03f);
+                    knit.SetFloat("_OutlineCorrectionWidth",1);
+                    knit.SetTexture("_MainTex",materials[0].GetTexture("_BaseMap"));
+                    actor.knitMaterial = Save(knit,Generated + knit.name + ".mat");
+                    actor.fabricShader = actor.knitMaterial.shader;
+                    actor.fabricRenderers = new[] {skin};
+                    actor.stockingSlot = 1;
+                    actor.stockingData = WriteSurface(mesh,id);
+                    materials = new[] {materials[0], materials[0]};
+                }
+                skin.sharedMesh = Save(mesh,Generated + mesh.name + ".asset");
                 skin.sharedMaterials = materials;
                 skin.rootBone = root.transform;
                 skin.bones = bones;
                 skin.quality = SkinQuality.Bone4;
                 skin.shadowCastingMode = shadow;
                 skin.receiveShadows = receive;
-                var bounds = mesh.bounds; bounds.Expand(.10f); skin.localBounds = bounds;
-                if (body) cloth.Add(skin);
+                bounds.Expand(new Vector3(.48f,.16f,.62f));
+                skin.localBounds = bounds;
             }
-            if (cloth.Count == 0) throw new InvalidDataException(id + " has no body fabric target");
-            var adapter = root.AddComponent<StarRailWardrobeActor>();
-            adapter.characterId = id;
-            adapter.chest = chest;
-            adapter.head = head;
-            adapter.fabricRenderers = cloth.ToArray();
-            adapter.fabricShader = AssetDatabase.LoadAssetAtPath<Shader>(Root + "Shaders/Actor/ToonFabric.shader");
-            PrefabUtility.SaveAsPrefabAsset(root, Catalog + "Adapted/" + id + ".prefab");
-            Debug.Log("STAR_RAIL_BAKE " + id + " skinned parts=" + filters.Length + " height=" + height);
+            if (!PrefabUtility.SaveAsPrefabAsset(root, Catalog + "Adapted/" + id + ".prefab"))
+                throw new InvalidDataException("Failed to save " + id);
+            Debug.Log($"STAR_RAIL_BAKE {id} parts={filters.Length} joints={bones.Length}");
         }
         finally { UnityEngine.Object.DestroyImmediate(root); }
     }
@@ -207,29 +221,31 @@ public static class StarRailWardrobeBake
                     throw new InvalidDataException(id + " rig invalid");
                 foreach (var skin in skins)
                 {
-                    if (skin.bones.Length != 3 || skin.sharedMesh.bindposes.Length != 3 ||
+                    if (skin.bones.Length < 40 || skin.sharedMesh.bindposes.Length != skin.bones.Length ||
                         skin.sharedMesh.vertexCount != skin.sharedMesh.boneWeights.Length)
                         throw new InvalidDataException(id + " invalid bone binding " + skin.name);
                     foreach (var w in skin.sharedMesh.boneWeights)
-                        if (Mathf.Abs(w.weight0 + w.weight1 + w.weight2 + w.weight3 - 1) > .001f)
+                        if (!(w.weight0 > 0) || Mathf.Abs(w.weight0 + w.weight1 + w.weight2 + w.weight3 - 1) > .001f)
                             throw new InvalidDataException(id + " invalid skin weights");
                     foreach (var mat in skin.sharedMaterials)
                         if (!mat || !mat.shader || ShaderUtil.ShaderHasError(mat.shader))
                             throw new InvalidDataException(id + " invalid shader " + skin.name);
                 }
                 if (adapter.Styles.Length == 0) throw new InvalidDataException("Wardrobe presets missing");
-                adapter.SelectStyle(0);
-                var block = new MaterialPropertyBlock();
-                adapter.fabricRenderers[0].GetPropertyBlock(block);
-                if (block.GetVector("_SRFabricParams").x != 1) throw new InvalidDataException("Style binding failed");
-                adapter.SelectStyle(-1);
-                adapter.fabricRenderers[0].GetPropertyBlock(block);
-                if (block.GetVector("_SRFabricParams").x != 0) throw new InvalidDataException("Style reset failed");
+                if (!adapter.stockingData || !adapter.knitMaterial || adapter.fabricRenderers.Single().sharedMesh.subMeshCount != 2)
+                    throw new InvalidDataException(id+" stocking surface not bound");
+                var body = adapter.fabricRenderers.Single().sharedMesh;
+                var chart = new List<Vector4>();
+                body.GetUVs(2,chart);
+                if (chart.Count != body.vertexCount || body.GetTriangles(1).Any(i=>i>=chart.Count || Mathf.Abs(chart[i].w)!=1))
+                    throw new InvalidDataException(id+" fabric topology changed after serialization");
+                adapter.BindSharedStage();
                 Quaternion initial = adapter.chest.localRotation;
                 for (int frame = 0; frame < 30; frame++) adapter.Tick(.05f);
                 if (Quaternion.Angle(initial, adapter.chest.localRotation) <= .001f)
                     throw new InvalidDataException("Idle did not move");
                 adapter.ToggleIdle();
+                for (int frame=0; frame<16; frame++) adapter.Tick(1f/60);
                 if (Quaternion.Angle(adapter.chest.localRotation, Quaternion.identity) > .001f)
                     throw new InvalidDataException("Rest pose did not reset");
                 Debug.Log("STAR_RAIL_VALIDATE PASS " + id + " parts=" + skins.Length + " styles=" + adapter.Styles.Length);

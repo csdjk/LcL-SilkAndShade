@@ -8,7 +8,8 @@ internal sealed class BodiceMotion : IDisposable
 {
     const float FreeLimit = .016f;
     internal const float Limit = .035f;
-    readonly Transform root, chest, left, right;
+    readonly Transform root, chest, left, right, leftDrape, rightDrape;
+    readonly float facing = 1;
     readonly Vector3 lever;
     readonly float height, depth, frequency;
     readonly List<Binding> bindings = new List<Binding>(2);
@@ -70,17 +71,32 @@ internal sealed class BodiceMotion : IDisposable
         lever = chest.InverseTransformVector(root.TransformVector(new Vector3(0, .03f, .115f)));
     }
 
-    public BodiceMotion(Transform root, Transform chest, Transform left, Transform right, StockingSurface.Part part)
+    public BodiceMotion(Transform root, Transform chest, Transform left, Transform right, StockingSurface surface,
+        Transform leftDrape = null, Transform rightDrape = null)
         : this(root, chest, 0, 0, 23)
     {
         this.left = left;
         this.right = right;
+        this.leftDrape = leftDrape;
+        this.rightDrape = rightDrape;
+        if (surface.Tide)
+        {
+            facing = -1;
+            lever = chest.InverseTransformVector(root.TransformVector(new Vector3(0, .03f, -.115f)));
+        }
         // Moving an authored joint translates all its descendants too.
-        var bones = part.renderer.bones;
+        var bones = surface.body.renderer.bones;
         var palette = new Vector2[bones.Length];
         for (int i = 0; i < bones.Length; i++)
             if (bones[i])
-                palette[i] = bones[i].IsChildOf(left) ? Vector2.right : bones[i].IsChildOf(right) ? Vector2.up : default;
+                palette[i] = bones[i].IsChildOf(left) || bones[i] == leftDrape ? Vector2.right :
+                             bones[i].IsChildOf(right) || bones[i] == rightDrape ? Vector2.up : default;
+        if (surface.outfitParts == null) BindJoints(surface.body, palette);
+        else foreach (var part in surface.outfitParts) BindJoints(part, palette);
+    }
+
+    static void BindJoints(StockingSurface.Part part, Vector2[] palette)
+    {
         var weights = part.bodiceWeights = new Vector2[part.weights.Length];
         for (int i = 0; i < weights.Length; i++)
         {
@@ -127,7 +143,8 @@ internal sealed class BodiceMotion : IDisposable
 
     static Vector2 Grip(StockingSurface.Hit hit)
     {
-        if (!hit.hit || hit.cloth || hit.hem || hit.part.bodiceWeights == null) return default;
+        // Sandal, anklet and folded-stocking picks carry no mesh part.
+        if (!hit.hit || hit.cloth || hit.hem || hit.part == null || hit.part.bodiceWeights == null) return default;
         var weights = hit.part.bodiceWeights;
         var ids = hit.part.triangles;
         int t = hit.triangle;
@@ -150,7 +167,7 @@ internal sealed class BodiceMotion : IDisposable
     public void Drag(Vector3 delta)
     {
         var local = root.InverseTransformVector(delta);
-        local.z *= .65f;
+        local.z *= .65f * facing;
         travel = local / Mathf.Sqrt(1 + local.sqrMagnitude / (Limit * Limit));
     }
 
@@ -199,7 +216,7 @@ internal sealed class BodiceMotion : IDisposable
             var current = motion / dt;
             var change = root.InverseTransformVector(previousSpeed - current);
             previousSpeed = current;
-            impulse = Vector2.ClampMagnitude(new Vector2(change.x, change.y + .32f * change.z), 1.25f) * .61f;
+            impulse = Vector2.ClampMagnitude(new Vector2(change.x, change.y + .32f * change.z * facing), 1.25f) * .61f;
         }
         var priorA = a.offset;
         var priorB = b.offset;
@@ -212,6 +229,9 @@ internal sealed class BodiceMotion : IDisposable
         {
             Shift(owner, left, a.offset);
             Shift(owner, right, b.offset);
+            // The two separate front panels are siblings of the chest joints.
+            if (leftDrape) Shift(owner, leftDrape, a.offset);
+            if (rightDrape) Shift(owner, rightDrape, b.offset);
         }
         else if (!a.offset.Equals(priorA) || !b.offset.Equals(priorB)) Apply();
     }
@@ -220,6 +240,7 @@ internal sealed class BodiceMotion : IDisposable
     {
         if (shift.sqrMagnitude == 0) return;
         owner.Save(bone);
+        shift.z *= facing;
         bone.position += root.TransformVector(shift);
     }
 

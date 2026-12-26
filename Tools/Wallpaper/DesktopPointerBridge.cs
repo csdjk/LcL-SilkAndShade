@@ -8,19 +8,24 @@ using Accessibility;
 
 namespace SilkWallpaper
 {
-    // No keyboard hooks, screen capture or event logs. Only intended gestures
-    // over the visible desktop character are forwarded into this private map.
+    // Desktop gaze is a single replaceable position, separate from the
+    // Ctrl gestures over the character. No keyboard hooks or event logs.
     internal sealed class DesktopPointerBridge : IDisposable
     {
         const int Unit=1000000, Slots=512, Header=64, Record=20;
         const int Move=1,Down=2,Up=3,Wheel=4,Cancel=5,Leave=6;
+        const int VK_CONTROL=0x11;
+        const int GazeOffset=36;
+        readonly System.Windows.Forms.Timer gazeTimer=new System.Windows.Forms.Timer{Interval=33};
+        readonly System.Windows.Forms.Timer controlWatch=new System.Windows.Forms.Timer{Interval=16};
         readonly MemoryMappedFile map;
         readonly MemoryMappedViewAccessor view;
         readonly HookProc callback;
+        readonly Action<string> log;
         IntPtr hook;
         Rectangle area;
         IntPtr parent,player,list;
-        bool active,hovered,disposed;
+        bool active,disposed;
         int captured,sequence,lastMove;
         bool cancelled;
         int refreshing;
@@ -63,22 +68,26 @@ namespace SilkWallpaper
         [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook,int code,IntPtr w,IntPtr l);
         [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern IntPtr GetModuleHandle(string module);
         [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT point);
+        [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT point);
         [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent,IntPtr child);
         [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
         [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr hwnd,uint id,ref Guid iid,[MarshalAs(UnmanagedType.Interface)]out IAccessible acc);
         [DllImport("oleacc.dll")] static extern int AccessibleChildren(IAccessible acc,int start,int count,[Out,MarshalAs(UnmanagedType.LPArray,SizeParamIndex=2,ArraySubType=UnmanagedType.Struct)]object[] children,out int fetched);
-        internal bool Capturing{get{return captured!=0&&!cancelled;}}
         internal bool Ready{get{return active&&hook!=IntPtr.Zero&&IconCacheValid()&&RegionValid();}}
         internal int IconCount{get{var s=icons;return s==null?-1:s.Rectangles.Length;}}
 
-        internal DesktopPointerBridge(string runtime)
+        internal DesktopPointerBridge(string runtime,Action<string> log)
         {
+            this.log=log;
             string name=@"Local\LcL.Silk.Pointer."+Guid.NewGuid().ToString("N");
             map=MemoryMappedFile.CreateNew(name,Header+Slots*Record,MemoryMappedFileAccess.ReadWrite);
             view=map.CreateViewAccessor();
             File.WriteAllText(Path.Combine(runtime,"pointer-map.txt"),name);
             callback=Hook;
             iconEventCallback=IconChanged;
+            // The mouse hook cannot see Ctrl being released while the pointer is still.
+            controlWatch.Tick+=(s,e)=>{if(!ControlHeld())CancelInteraction();};
+            gazeTimer.Tick+=(s,e)=>SampleGaze();
         }
         internal void ResetPlayer()
         {
@@ -100,6 +109,7 @@ namespace SilkWallpaper
                 area=bounds;parent=desktopParent;player=window;
             }
             active=true;
+            gazeTimer.Start();
             EnsureHook();
             if(!Native.IsWindow(list))
             {
@@ -214,6 +224,20 @@ namespace SilkWallpaper
         }
         int X(POINT p){return (int)((p.X-area.Left)*(double)Unit/Math.Max(1,area.Width));}
         int Y(POINT p){return (int)((p.Y-area.Top)*(double)Unit/Math.Max(1,area.Height));}
+        void SampleGaze()
+        {
+            // One aligned write keeps both coordinates from the same sample.
+            // Zero means the pointer is outside the unobstructed desktop.
+            POINT p;
+            int packed=0;
+            if(active&&RegionValid()&&GetCursorPos(out p)&&DesktopPoint(p))
+            {
+                int x=(int)((p.X-area.Left)*65535L/area.Width);
+                int y=(int)((p.Y-area.Top)*65535L/area.Height);
+                packed=(y<<16)|(x+1);
+            }
+            view.Write(GazeOffset,packed);
+        }
         void Emit(int kind,int x,int y,int value)
         {
             int n=++sequence;
@@ -221,14 +245,27 @@ namespace SilkWallpaper
             view.Write(p+4,kind);view.Write(p+8,x);view.Write(p+12,y);view.Write(p+16,value);
             Thread.MemoryBarrier();view.Write(p,n);Thread.MemoryBarrier();view.Write(0,n);
         }
-        void ClearHover(){if(hovered){hovered=false;Emit(Leave,0,0,0);}}
+        static bool ControlHeld(){return (GetAsyncKeyState(VK_CONTROL)&0x8000)!=0;}
+        void CancelInteraction()
+        {
+            if(!controlWatch.Enabled)return;
+            controlWatch.Stop();
+            // Keep only the matching button-up paired with our swallowed down.
+            cancelled=captured!=0;
+            try{Emit(Cancel,0,0,0);}
+            catch(Exception ex){log("Cancel desktop interaction: "+ex.Message);}
+        }
         internal void Disable()
         {
             if(disposed)return;
-            if(active||hovered||Capturing){Emit(Cancel,0,0,0);hovered=false;}
+            if(active)
+            {
+                gazeTimer.Stop();
+                view.Write(GazeOffset,0);
+            }
+            CancelInteraction();
             active=false;
-            if(captured!=0)cancelled=true;
-            else RemoveHook();
+            if(captured==0)RemoveHook();
         }
         void RemoveHook(){if(hook!=IntPtr.Zero){UnhookWindowsHookEx(hook);hook=IntPtr.Zero;}}
         IntPtr Hook(int code,IntPtr w,IntPtr l)
@@ -239,70 +276,68 @@ namespace SilkWallpaper
             {
                 int down=msg==0x201?1:msg==0x204?2:msg==0x207?4:0;
                 int up=msg==0x202?1:msg==0x205?2:msg==0x208?4:0;
-                if(!active&&captured==0)return CallNextHookEx(hook,code,w,l);
+                if(captured==0&&down==0&&msg!=0x20a)return CallNextHookEx(hook,code,w,l);
+                if(!active||cancelled||!ControlHeld())
+                {
+                    CancelInteraction();
+                    if(captured!=0&&up==captured)
+                    {
+                        captured=0;cancelled=false;
+                        if(!active)RemoveHook();
+                        return new IntPtr(1);
+                    }
+                    return CallNextHookEx(hook,code,w,l);
+                }
                 var data=(MouseData)Marshal.PtrToStructure(l,typeof(MouseData));
                 int x=X(data.Point),y=Y(data.Point);
                 if(captured!=0)
                 {
                     if(up==captured)
                     {
-                        if(!cancelled)Emit(Up,x,y,captured);
-                        captured=0;cancelled=false;
-                        if(!active)RemoveHook();
+                        Emit(Up,x,y,captured);
+                        Emit(Leave,0,0,0);
+                        captured=0;
                         return new IntPtr(1);
                     }
-                    if(!cancelled&&msg==0x200&&unchecked((uint)(Environment.TickCount-lastMove))>=16)
+                    if(msg==0x200&&unchecked((uint)(Environment.TickCount-lastMove))>=16)
                     {
                         lastMove=Environment.TickCount;
-                        if(!DesktopPoint(data.Point)){Emit(Cancel,0,0,0);cancelled=true;hovered=false;}
+                        if(!DesktopPoint(data.Point))CancelInteraction();
                         else Emit(Move,x,y,0);
                     }
                     return CallNextHookEx(hook,code,w,l);
                 }
-                if(!active)return CallNextHookEx(hook,code,w,l);
-                if(msg!=0x200&&down==0&&msg!=0x20a)return CallNextHookEx(hook,code,w,l);
-                bool over=InRegion(x,y);
-                if(msg==0x200)
-                {
-                    if(!over){ClearHover();return CallNextHookEx(hook,code,w,l);}
-                    if(hovered&&unchecked((uint)(Environment.TickCount-lastMove))<28)
-                        return CallNextHookEx(hook,code,w,l);
-                    lastMove=Environment.TickCount;
-                    if(!DesktopPoint(data.Point)){ClearHover();return CallNextHookEx(hook,code,w,l);}
-                    Emit(Move,x,y,0);hovered=true;
+                if(!InRegion(x,y)||!DesktopPoint(data.Point))
                     return CallNextHookEx(hook,code,w,l);
-                }
-                bool alt=down!=0&&(GetAsyncKeyState(0x12)&0x8000)!=0;
-                if((!over&&!alt)||!RegionValid()||!DesktopPoint(data.Point))
-                {ClearHover();return CallNextHookEx(hook,code,w,l);}
-                // Normal right-click remains Explorer's context menu.
-                // Alt+right drag orbits; Alt+middle drag pans on blank desktop.
-                if(down!=0 && ((over&&(down==1||down==4))||(alt&&(down==2||down==4||down==1))))
+                // Never take over an existing Explorer drag, even if Ctrl was pressed later.
+                if((down!=1&&(GetAsyncKeyState(1)&0x8000)!=0)||
+                   (down!=2&&(GetAsyncKeyState(2)&0x8000)!=0)||
+                   (down!=4&&(GetAsyncKeyState(4)&0x8000)!=0))
+                    return CallNextHookEx(hook,code,w,l);
+                controlWatch.Start();
+                if(down!=0)
                 {
-                    // Never seize a second button in an Explorer drag.
-                    int other=down==1?((GetAsyncKeyState(2)|GetAsyncKeyState(4))&0x8000):
-                              down==2?((GetAsyncKeyState(1)|GetAsyncKeyState(4))&0x8000):
-                                      ((GetAsyncKeyState(1)|GetAsyncKeyState(2))&0x8000);
-                    if(other==0)
-                    {
-                        captured=down;cancelled=false;hovered=true;
-                        Emit(Down,x,y,down);
-                        return new IntPtr(1);
-                    }
+                    Emit(Down,x,y,down);
+                    captured=down;
                 }
-                if(msg==0x20a&&over)
+                else
                 {
                     Emit(Wheel,x,y,unchecked((short)(data.Data>>16)));
-                    return new IntPtr(1);
+                    Emit(Leave,0,0,0);
                 }
+                return new IntPtr(1);
             }
-            catch{try{if(captured!=0){Emit(Cancel,0,0,0);cancelled=true;}}catch{}}
+            catch(Exception ex)
+            {
+                log("Desktop interaction: "+ex.Message);
+                CancelInteraction();
+            }
             return CallNextHookEx(hook,code,w,l);
         }
         public void Dispose()
         {
             if(disposed)return;
-            Disable();RemoveHook();if(iconEventHook!=IntPtr.Zero)UnhookWinEvent(iconEventHook);disposed=true;view.Dispose();map.Dispose();
+            Disable();gazeTimer.Dispose();controlWatch.Dispose();RemoveHook();if(iconEventHook!=IntPtr.Zero)UnhookWinEvent(iconEventHook);disposed=true;view.Dispose();map.Dispose();
         }
     }
 }

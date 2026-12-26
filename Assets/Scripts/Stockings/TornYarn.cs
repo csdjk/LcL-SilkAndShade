@@ -53,6 +53,7 @@ internal sealed class TornYarn : IDisposable
         var tops = new Vector2(top + offsets.x, top + offsets.y);
         if (hemTops.Equals(tops)) return;
         hemTops = tops;
+        material.SetFloat("_HoseTop",top);
         material.SetVector("_YarnHemTop", new Vector4(tops.x, tops.y, top, damage.Style != null && damage.Style.HasHem ? 1 : 0));
     }
     // Match Unity's canonical vertex channel order. Fill one reusable buffer
@@ -65,6 +66,7 @@ internal sealed class TornYarn : IDisposable
         public Vector4 recoil;
         public Vector2 offsetUV;
         public Vector4 jointIds, jointWeights;
+        public Vector2 chart;
     }
     static readonly VertexAttributeDescriptor[] Layout =
     {
@@ -75,14 +77,14 @@ internal sealed class TornYarn : IDisposable
         new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 4),
         new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 2),
         new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float32, 4),
-        new VertexAttributeDescriptor(VertexAttribute.TexCoord3, VertexAttributeFormat.Float32, 4)
+        new VertexAttributeDescriptor(VertexAttribute.TexCoord3, VertexAttributeFormat.Float32, 4),
+        new VertexAttributeDescriptor(VertexAttribute.TexCoord4, VertexAttributeFormat.Float32, 2)
     };
     YarnVertex[] vertices = Array.Empty<YarnVertex>();
     int vertexCount;
-    // Only ten bones influence the leg surfaces. Send their transforms once
-    // per character, independent of the number of openings.
-    const int PaletteSize = 16;
-    readonly Matrix4x4[] palette = new Matrix4x4[PaletteSize];
+    // Tide has additional twist and knee joints. Each weight plane holds four transforms.
+    readonly Matrix4x4[] palette;
+    readonly int[] yarnJoints;
     readonly List<int> joints = new List<int>();
     readonly int[] remap;
     readonly Transform[] bones;
@@ -91,7 +93,7 @@ internal sealed class TornYarn : IDisposable
     {
         if (weight <= 0) return 0;
         if (remap[bone] != 0) return remap[bone]-1;
-        if (joints.Count == PaletteSize)
+        if (joints.Count == palette.Length)
             throw new InvalidOperationException("Leg rig exceeds the Yarn shader palette.");
         joints.Add(bone);
         remap[bone] = joints.Count;
@@ -121,10 +123,12 @@ internal sealed class TornYarn : IDisposable
     // Each texel stores a radial intersection with the actual bind mesh. Four
     // RGBA planes hold its bone influences. Folded yarn can then move across
     // the knee without stretching its old weights or rebuilding its strips.
-    const int ChartColumns = 64, ChartRows = 128, ChartPlanes = 5;
+    const int ChartColumns = 64, ChartRows = 128;
+    int ChartPlanes => 1 + palette.Length / 4;
     const float ChartBottom = .05f, ChartStepsPerMetre = 160f;
     readonly int chartStride = ChartColumns * ChartRows * 2;
     Color32[] chartData;
+    ushort[] fittedChart;
     Texture2D legChart;
     int chartRow;
 
@@ -193,7 +197,7 @@ internal sealed class TornYarn : IDisposable
     bool fresh;
     struct Sample
     {
-        public Vector3 point, normal, kick;
+        public Vector3 support, point, normal, kick;
         public Vector4 anchor;
         public int triangle, joinTriangle;
         public Vector3 bary, joinBary;
@@ -219,6 +223,23 @@ internal sealed class TornYarn : IDisposable
         owner.transform.SetParent(source.Space, false);
         yarnBounds = YarnBounds(source.body.renderer);
         material = new Material(Resources.Load<Shader>("Stockings/Yarn"));
+        material.SetFloat("_FittedHose",source.SeparateChart ? 1 : 0);
+        if (source.fitted != null) material.SetVector("_HosePressure",new Vector4(0,0,1,0));
+        palette = new Matrix4x4[source.Tide ? 32 : 16];
+        if (source.Tide)
+        {
+            material.EnableKeyword("TIDE_YARN");
+            // Threads at the end of the stocking follow the foot as a unit.
+            // Individual toe weights stay on the actual skinned garment.
+            yarnJoints = new int[bones.Length];
+            for (int i = 0; i < bones.Length; ++i)
+            {
+                int id = i;
+                while (bones[id].name.Contains("Toe"))
+                    id = Array.IndexOf(bones, bones[id].parent);
+                yarnJoints[i] = id;
+            }
+        }
 #if UNITY_WEBGL && !UNITY_EDITOR
         WarmShader();
 #endif
@@ -255,6 +276,7 @@ internal sealed class TornYarn : IDisposable
         mesh.SetUVs(1,new Vector2[3]);
         mesh.SetUVs(2,new Vector4[3]);
         mesh.SetUVs(3,new[]{Vector4.one*.25f,Vector4.one*.25f,Vector4.one*.25f});
+        mesh.SetUVs(4,new Vector2[3]);
         mesh.triangles=new[]{0,1,2};
         mesh.bounds = yarnBounds;
         for (int i=0;i<palette.Length;i++) palette[i]=Matrix4x4.identity;
@@ -375,6 +397,7 @@ internal sealed class TornYarn : IDisposable
     void AddInfluence(int bone,float weight)
     {
         if (weight <= 0) return;
+        if (yarnJoints != null) bone = yarnJoints[bone];
         if (influences[bone] == 0) touched[touchedCount++]=bone;
         influences[bone]+=weight;
     }
@@ -455,7 +478,15 @@ internal sealed class TornYarn : IDisposable
     internal bool TryHemContact(float side, float u, float height, out Vector3 world)
     {
         world = default;
-        if (height < ChartBottom || height > .82f) return false;
+        if(!FindContact(side,u,height,out var sample)) return false;
+        world = surface.body.Contact(sample.triangle, sample.bary);
+        return true;
+    }
+
+    bool FindContact(float side,float u,float height,out Sample sample)
+    {
+        sample=default;
+        if(height<ChartBottom || height>.82f) return false;
         int band = Band(height), key = Sector(band, 0, side);
         if (nextTile < indexed.Length && contactBands.Add(key))
         {
@@ -470,10 +501,8 @@ internal sealed class TornYarn : IDisposable
                 IndexTriangle(tileId);
             }
         }
-        var sample = ProjectChart(Mathf.Repeat(u, 1), height, side, false, false);
-        if (!sample.valid) return false;
-        world = surface.body.Contact(sample.triangle, sample.bary);
-        return true;
+        sample=ProjectChart(Mathf.Repeat(u, 1), height, side, false, false);
+        return sample.valid;
     }
 
     Sample ProjectChart(float u, float h, float side, bool requireFabric, bool withWeights = true)
@@ -504,18 +533,28 @@ internal sealed class TornYarn : IDisposable
             if (distance <= 0)
                 continue;
             var w = new Vector3(1 - s - t, s, t);
-            if (requireFabric && !surface.IsCloth(surface.uv[a] * w.x + surface.uv[b] * w.y + surface.uv[c] * w.z))
+            if (requireFabric && !surface.IsCloth(surface.uv[a] * w.x + surface.uv[b] * w.y + surface.uv[c] * w.z, h))
                 return default;
             var point = origin + radial * distance;
+            var anchor = new Vector4(point.x, point.y, point.z, side);
+            // Damage lives in the weave chart. Lift the same barycentric point
+            // onto the rendered garment before adding any strand clearance.
+            if (surface.SeparateChart)
+            {
+                var cloth = surface.body;
+                point = cloth.BindPosition(a)*w.x + cloth.BindPosition(b)*w.y + cloth.BindPosition(c)*w.z;
+                radial = (cloth.BindNormal(a)*w.x + cloth.BindNormal(b)*w.y + cloth.BindNormal(c)*w.z).normalized;
+            }
             return new Sample
             {
                 valid = true,
+                support = point,
                 point = point,
                 normal = radial,
                 weight = withWeights ? Skin(a, b, c, w) : default,
                 triangle = i,
                 bary = w,
-                anchor = new Vector4(point.x, point.y, point.z, side)
+                anchor = anchor
             };
         }
 
@@ -524,7 +563,12 @@ internal sealed class TornYarn : IDisposable
 
     void BuildChartRow()
     {
-        if (chartData == null) chartData = new Color32[chartStride * ChartPlanes];
+        // Fitted cross sections need xyz, not just the legacy radial distance.
+        if (chartRow == 0)
+        {
+            if (surface.SeparateChart) fittedChart = new ushort[chartStride * ChartPlanes * 4];
+            else chartData = new Color32[chartStride * ChartPlanes];
+        }
         float side = chartRow < ChartRows ? -1f : 1f;
         float h = ChartBottom + (chartRow % ChartRows) / ChartStepsPerMetre;
         for (int column = 0; column < ChartColumns; column++)
@@ -532,20 +576,33 @@ internal sealed class TornYarn : IDisposable
             Sample s = ProjectChart((column + .5f) / ChartColumns, h, side, false);
             if (!s.valid) continue;
             int pixel = chartRow * ChartColumns + column;
-            int radius = Mathf.RoundToInt(StockingDamage.Radial(s.anchor).magnitude * 100000f);
-            chartData[pixel] = new Color32((byte)(radius >> 8), (byte)radius, 0, 255);
+            if (fittedChart != null)
+            {
+                fittedChart[4*pixel] = Mathf.FloatToHalf(s.point.x);
+                fittedChart[4*pixel+1] = Mathf.FloatToHalf(s.point.y);
+                fittedChart[4*pixel+2] = Mathf.FloatToHalf(s.point.z);
+                fittedChart[4*pixel+3] = Mathf.FloatToHalf(1);
+            }
+            else
+            {
+                int radius = Mathf.RoundToInt(StockingDamage.Radial(s.anchor).magnitude * 100000f);
+                chartData[pixel] = new Color32((byte)(radius >> 8), (byte)radius, 0, 255);
+            }
             SaveWeight(pixel, s.weight.boneIndex0, s.weight.weight0);
             SaveWeight(pixel, s.weight.boneIndex1, s.weight.weight1);
             SaveWeight(pixel, s.weight.boneIndex2, s.weight.weight2);
             SaveWeight(pixel, s.weight.boneIndex3, s.weight.weight3);
         }
         if (++chartRow < ChartRows * 2) return;
-        legChart = new Texture2D(ChartColumns, ChartRows * 2 * ChartPlanes, TextureFormat.RGBA32, false, true)
+        var format = fittedChart != null ? TextureFormat.RGBAHalf : TextureFormat.RGBA32;
+        legChart = new Texture2D(ChartColumns, ChartRows * 2 * ChartPlanes, format, false, true)
         {
             name = "Stocking leg cross sections", filterMode = FilterMode.Bilinear,
             wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp
         };
-        legChart.SetPixelData(chartData, 0);
+        if (fittedChart != null) legChart.SetPixelData(fittedChart, 0);
+        else legChart.SetPixelData(chartData, 0);
+        fittedChart = null;
         legChart.Apply(false, true);
         chartData = null;
         material.SetTexture("_YarnLegChart", legChart);
@@ -556,7 +613,13 @@ internal sealed class TornYarn : IDisposable
     {
         if (weight <= 0) return;
         int id = Register(bone, weight);
-        ref Color32 packed = ref chartData[pixel + (1 + id / 4) * chartStride];
+        pixel += (1 + id / 4) * chartStride;
+        if (fittedChart != null)
+        {
+            fittedChart[4*pixel + id%4] = Mathf.FloatToHalf(weight);
+            return;
+        }
+        ref Color32 packed = ref chartData[pixel];
         byte value = (byte)Mathf.RoundToInt(255 * weight);
         switch (id % 4)
         {
@@ -604,7 +667,7 @@ internal sealed class TornYarn : IDisposable
             // A soft contact strip follows the leg under the raised thread.
             // Its offset depends on the fibre height and the current main light.
             Vector3 relief = p.relief;
-            float clearance = Vector3.Distance(p.point, (Vector3)p.anchor);
+            float clearance = Vector3.Distance(p.point, p.support);
             float spread = p.thickness + .00048f + clearance * .43f;
             current.rings.Add(p);
             current.triangles.Add(p.triangle);
@@ -614,7 +677,7 @@ internal sealed class TornYarn : IDisposable
             for (int k = -1; k <= 1; k++)
             {
                 ref var v = ref vertices[vertexCount++];
-                v.position = (Vector3)p.anchor + relief + p.normal * .00018f + side * (spread * k);
+                v.position = p.support + relief + p.normal * .00018f + side * (spread * k);
                 v.normal = p.normal;
                 v.tangent = direction;
                 v.recoil = new Vector4(0, 0, 0, -clearance);
@@ -947,11 +1010,14 @@ internal sealed class TornYarn : IDisposable
                 Register(w.boneIndex2,w.weight2),Register(w.boneIndex3,w.weight3));
             var blend=new Vector4(w.weight0,w.weight1,w.weight2,w.weight3);
             var uv=piece.offsets.UV(i);
+            var anchor = piece.rings[i].anchor;
+            var chart = new Vector2(StockingDamage.U(anchor), anchor.y);
             for (int k=0;k<StripWidth*2;k++)
             {
                 ref var v = ref vertices[i * StripWidth * 2 + k];
                 v.jointIds = ids;
                 v.jointWeights = blend;
+                v.chart = chart;
                 v.offsetUV = uv;
             }
         }

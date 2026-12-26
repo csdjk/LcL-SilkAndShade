@@ -13,10 +13,16 @@ Shader "LcL/TornYarn"
             #pragma target 3.5
             #pragma vertex Vert
             #pragma fragment Frag
+            #pragma multi_compile_local _ TIDE_YARN
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Assets/Shaders/Libs/Stocking.hlsl"
 
-            float4x4 _YarnBones[16];
+            #ifdef TIDE_YARN
+                #define YARN_PLANES 8
+            #else
+                #define YARN_PLANES 4
+            #endif
+            float4x4 _YarnBones[4*YARN_PLANES];
             TEXTURE2D(_YarnOffset);
             SAMPLER(sampler_YarnOffset);
             TEXTURE2D(_YarnLegChart);
@@ -36,6 +42,7 @@ Shader "LcL/TornYarn"
                 float2 offsetUV : TEXCOORD1;
                 float4 joints : TEXCOORD2;
                 float4 weights : TEXCOORD3;
+                float2 chart : TEXCOORD4;
                 half4 color : COLOR;
             };
             struct Output
@@ -57,9 +64,9 @@ Shader "LcL/TornYarn"
             {
                 float4x4 result = 0;
                 float total = 0;
-                [unroll] for (int k = 0; k < 4; k++)
+                [unroll] for (int k = 0; k < YARN_PLANES; k++)
                 {
-                    uv.y += .2;
+                    uv.y += 1.0 / (1 + YARN_PLANES);
                     float4 weights = SAMPLE_TEXTURE2D_LOD(_YarnLegChart,sampler_YarnLegChart,uv,0);
                     if (dot(weights,1) > 0)
                     {
@@ -91,21 +98,21 @@ Shader "LcL/TornYarn"
                               + _YarnBones[j.z]*i.weights.z + _YarnBones[j.w]*i.weights.w;
                 float3 offset = SAMPLE_TEXTURE2D_LOD(_YarnOffset,sampler_YarnOffset,i.offsetUV,0).xyz;
                 float4 rest = float4(i.position,i.tangent.w);
+                if (_FittedHose > .5) rest.y = i.chart.y;
                 float top = i.tangent.w < 0 ? _YarnHemTop.x : _YarnHemTop.y;
                 float hemShell = 0, arc = 0, y = rest.y, edge = top;
                 float3 bindPosition = i.position;
                 float3 tangentOS = i.tangent.xyz;
                 if (_YarnHemTop.w > .5 && top > 0)
                 {
-                    float u = HoseChart(rest).x;
+                    float u = _FittedHose > .5 ? i.chart.x : HoseChart(rest).x;
                     arc = HoseHemArc(u,rest.w);
-                    edge += _HoseHemGrip.z*arc;
+                    edge = HoseLocalHem(top,rest.w,u,arc);
                     float original = _YarnHemTop.z;
                     y = HoseWornHeight(rest.y,original,edge);
                     float overlap = HoseFoldOverlap(y,original,edge);
                     show *= 1-overlap;
-                    hemShell = HoseHemRelief(edge-y,y,smoothstep(0,.24,original-top),arc)
-                             + HoseRollRelief(y,original,edge);
+                    hemShell = HoseCuffProfile(y,edge,smoothstep(0,.24,original-top),arc,u,rest.w);
                     float shift = abs(y-rest.y);
                     if (shift > .00001 && _YarnChartDimensions.w > 0)
                     {
@@ -115,16 +122,24 @@ Shader "LcL/TornYarn"
                         float4 dst = SAMPLE_TEXTURE2D_LOD(_YarnLegChart,sampler_YarnLegChart,dstUV,0);
                         if (min(src.a,dst.a) > .5)
                         {
-                            float2 sourceAxis = float2(sign(rest.w)*(.031+.047*rest.y),-.013+.05*rest.y);
-                            float2 radial = i.position.xz - sourceAxis;
-                            float radius = max(.0001,length(radial));
-                            float clearance = radius-ChartRadius(src);
-                            float2 targetAxis = float2(sign(rest.w)*(.031+.047*y),-.013+.05*y);
-                            float2 xz = targetAxis + radial/radius * (ChartRadius(dst) + clearance*(1-overlap));
-                            // The original exact barycentric weights are best when at rest.
+                            // Preserve exact surface weights and strand offsets at rest.
                             float blend = smoothstep(0,.007,shift);
-                            bindPosition.xz = lerp(i.position.xz,xz,blend);
-                            bindPosition.y = y;
+                            if (_FittedHose > .5)
+                            {
+                                float3 delta = dst.xyz/dst.a - src.xyz/src.a;
+                                bindPosition += delta*blend;
+                            }
+                            else
+                            {
+                                float2 sourceAxis = float2(sign(rest.w)*(.031+.047*rest.y),-.013+.05*rest.y);
+                                float2 radial = i.position.xz - sourceAxis;
+                                float radius = max(.0001,length(radial));
+                                float clearance = radius-ChartRadius(src);
+                                float2 targetAxis = float2(sign(rest.w)*(.031+.047*y),-.013+.05*y);
+                                float2 xz = targetAxis + radial/radius * (ChartRadius(dst) + clearance*(1-overlap));
+                                bindPosition.xz = lerp(i.position.xz,xz,blend);
+                                bindPosition.y = y;
+                            }
                             skin = lerp(skin,ChartSkin(dstUV),blend);
                             float stretch = max(.001,(HoseWornHeight(rest.y+.001,original,edge)-y)*1000);
                             tangentOS.y *= stretch;

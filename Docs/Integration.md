@@ -10,9 +10,21 @@
 
 运行时，角色列表会自动添加该节点。此模式只提供观察、光照、环境、截图和可用的待机控制。不要挂载 `StarRailWardrobeActor`，也无需烘焙织物数据。使用 `-executeMethod AtelierViewerSmoke.RunShowcase` 可在编辑器中用临时几何体检查菜单隔离和角色切换，测试不会保存场景。
 
+### 展示页切换
+
+同时包含两个场景的版本在左上角显示两个应用图标。左边进入原神，右边进入鸣潮。鼠标悬停或触屏长按可查看名称，描边标出当前页面。图标来自中国区 App Store 的[原神](https://apps.apple.com/cn/app/id1467190251)和[鸣潮](https://apps.apple.com/cn/app/id6450693428)应用页，作为本地 Sprite 放在 `Assets/Resources/Stockings/WorldIcons`。
+
+本地双场景预览使用 **Tools → Silk and Shade → Build local Tide WebGL**，输出到 `Build/TideWeb`。Pages 使用 **Build Pages showcase WebGL**，输出到 `Build/StockingsWeb`。两种构建的鸣潮角色列表都只开放卡提希娅，在地址后附加 `#Katixiya` 可直接进入。每位角色在当前会话中单独保留款式、光泽、袜口位置、织物损伤、鞋履和待机状态。
+
+两个展示页通过 [ViewerNavigation](../Assets/Scripts/Tools/ViewerNavigation.cs) 共用镜头操作。左键横拖空白处转动角色，右键环绕，中键平移，滚轮以指针位置为中心缩放。点击空白处收起面板，双击空白处归位。鸣潮支持双指捏合缩放和双指同向滑动环绕，点击水面会泛起涟漪。
+
+鸣潮的「场景」可选择星海、极光和晚霞，调整星云、星光、薄雾和倒影。「光照」单独调整角色的光线方向、强度、亮度和边缘光。两个展示页共享「环境」中的音乐、织物音效和微风设置。
+
 ### 界面语言
 
-点击左上角的 **文A**，可选择简体中文、繁體中文、English、日本語、한국어、Français、Deutsch、Español、Português 或 Русский。葡萄牙语使用巴西常用表达。初次打开时跟随系统语言，未支持的语言使用英语。手动选择后，当前设备通过 Unity PlayerPrefs 的 `SilkAndShade.Language` 记住语言代码。WebGL 加载页使用同名的本地存储项。
+竖屏时，语言入口跟随菜单移到底部。侧栏收起时，点击 **文A** 图标可以打开同一菜单。
+
+点击左侧菜单「环境」下方的 **语言**，可选择简体中文、繁體中文、English、日本語、한국어、Français、Deutsch、Español、Português 或 Русский。葡萄牙语使用巴西常用表达。初次打开时跟随系统语言，未支持的语言使用英语。手动选择后，当前设备通过 Unity PlayerPrefs 的 `SilkAndShade.Language` 记住语言代码。WebGL 加载页使用同名的本地存储项。
 
 [ViewerLanguage](../Assets/Scripts/Stockings/ViewerLanguage.cs) 用简体中文原文查找译文。新增语言时同步扩展语言代码、自称、系统语言映射及每行译文。角色显示名和款式标题保留原值，在显示时翻译。不要修改控件的对象名或存档中的款式名。动态文案在 [语言菜单](../Assets/Scripts/Stockings/WardrobePanel.Language.cs) 的 `ApplyLanguage` 或 `languageChanged` 回调里更新。
 
@@ -23,6 +35,34 @@
 在 **Tools → Silk and Shade** 选择 **Build local showcase WebGL**，输出到 `Build/ShowcaseWeb`。公开试玩选择 **Build Pages showcase WebGL**，输出到 `Build/StockingsWeb`，随后按试玩页发布流程封装。两个入口都不改写 `Main.unity`。
 
 本地预览使用 [18478](http://127.0.0.1:18478/)。已有服务指向 `Build/ShowcaseWeb` 时，更新该目录并刷新原页面。服务未启动时，在工程根目录运行 `python -m http.server 18478 --bind 127.0.0.1 --directory Build/ShowcaseWeb`。端口被占用时先核对服务归属，不另开端口。
+
+### 原装鞋与光脚
+
+在衣橱中选择「光脚」或「原装」，也可以轻点鞋或脚来切换。拖动时仍然旋转角色。八重神子在光脚模式下使用单独重建的双腿。刻晴、雷电将军、芙宁娜、镜流和黄泉共用从八重神子原装模型提取的前掌，各自适配脚踝、脚长、朝向和站立高度。
+
+本地准备好 `Assets/AssetsRaw/YaeMiko/YaeMiko.fbx` 和同目录的 `Textures/Body_Diffuse.png` 后，选择 **Tools → Silk and Shade → Bake local Yae forefeet**。烘焙完整八重神子时也会执行这一步。[提取工具](../Assets/Editor/YaeForefootBake.cs) 会保留两侧的脚趾、独立趾甲和原始 UV，在 `Assets/Resources/Stockings/` 生成两份前掌网格和一张局部贴图。这些资源仅保留在本地。缺少资源时，依赖前掌贴图的五个角色会隐藏切换入口。
+
+八重神子切换到「光脚」时会提跟浮空，暂停待机可以定格动作，切回「原装」恢复腿型和站立高度。WebGL 启动时可用 [八重神子光脚预览](http://127.0.0.1:18478/#YaeMiko/barefoot) 直接进入该状态。省略 `/barefoot` 时保持原装。详见[八重神子浮空姿态](八重神子浮空姿态.md)。
+
+更换模型后，用 `-executeMethod FootwearSmoke.Run` 在播放模式检查贴图坐标、脚部接缝、穿脱还原和角色切换。该检查自行退出 Unity，启动时省略 `-quit`。在 `Logs/footwear-*.png` 复查脚背过渡、鞋饰残留和脚底接地情况。附加 `-yaeFootStudy` 可导出八重神子的蒙皮结果 `Logs/YaeLegStudy.bin`，并拍摄同一姿势的日景、夜景和皮肤散射开关对照。附加 `-yaeHoverPreview` 可按每秒 30 帧录制 6 秒动作，输出到 `Logs/footwear-hover-000.png` 至 `179.png`。
+
+### 雷电将军本地接入
+
+本地角色 ID 为 `Raiden`。在 `Assets/AssetsRaw/Raiden/` 下保留 `Raiden.fbx`、`MaterialParams.json` 和 `Textures/`。替换模型或贴图后，选择 **Tools → Silk and Shade → Bake local Raiden Shogun**。烘焙成功后再将预制体登记到角色目录，无需修改主场景。模型、材质、头像和界面字库留在本地。
+
+[烘焙工具](../Assets/Editor/YaeMikoBake.cs) 与八重神子共用骨架和材质处理流程。雷电将军原装长袜与鞋子共用材质编号，脚踝两侧的 UV 分区也不同。替换网格时需要复查脚踝处的连通三角形，确保换装仍保留鞋底、绑带和脚饰。原始服装使用模型自带的纹样。
+
+用 `-executeMethod YaeMikoViewerSmoke.RunRaiden` 在播放模式检查角色切换、材质、拖动与回弹。该检查自行退出 Unity，启动时省略 `-quit`。头像取自 `Logs/silk-raiden-icon.png`，确认构图后放入角色目录下的 `Resources/StarRail/Portraits/Raiden.png`。界面字库需包含「雷电将军」。重新构建本地 WebGL 后，在顶部角色栏选择雷电将军。
+
+### 芙宁娜本地接入
+
+在 `Assets/AssetsRaw/Furina/` 保留 `Furina.fbx`、`MaterialParams.json`、`Textures/`、`Avatar_Tex_Face_Shadow.png` 和 `Avatar_Tex_Specular_Ramp.png`。长发还需要 `Materials/Avatar_Girl_Sword_Furina_Mat_Effect.json` 以及根目录下的 `Avatar_Girl_Sword_Furina_Tex_EffectHair_Diffuse.png` 与 `Avatar_Girl_Sword_Furina_Tex_EffectHair_Lightmap.png`。选择 **Tools → Silk and Shade → Bake local Furina** 生成角色。头像使用 `Resources/StarRail/Portraits/Furina.png`，字体子集需包含「芙宁娜」「短发」「长发」。
+
+`TuneFurina` 在烘焙时设置描边、脸部阴影、布料补光与金属高光。金属渐变图为 256 × 2，按长边横向采样。调整外套时注意 `Hair` 图集的第三个材质分区也包含虹膜。预览时分别检查蓝装的暗部褶皱、白装领花和袖口、长发背光面，以及转动视角时帽饰的反光。
+
+「蓝装」配短发，「白装」配长发。选好服装后仍能单独切换发型。字体子集还需包含「蓝装」「白装」。本地素材只有一套基础配色，烘焙时从现有的 `Body_Diffuse` 和 `Hair_Diffuse` 生成白装材质，共用原模型、骨架和光照贴图。布料区域按当前 1024 × 1024 图集定位，更换图集布局时需同步调整 `WhiteFabric`。长发网格有独立的骨骼索引，短发状态下停止绘制、模拟和拾取这两条发束。
+
+用 `-executeMethod YaeMikoViewerSmoke.BakeFurinaAndRun` 烘焙并测试蓝白装切换、长发拖拽、风力与雨滴设置。该检查自行退出 Unity，启动时省略 `-quit`。构建后在本地 WebGL 地址后加 `#Furina` 可直接打开角色。
 
 ## 先分别检查形状和材质
 

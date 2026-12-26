@@ -12,6 +12,9 @@ public sealed class StockingSurface
     {
         public readonly SkinnedMeshRenderer renderer;
         public readonly int[] triangles;
+        internal bool[] hiddenTriangles;
+        internal YaeStockings fitted;
+        internal bool compactCuff;
         public readonly GrabRegion[] regions;
         public readonly Vector3[] centers, positions, normals;
         public readonly Matrix4x4[] poses;
@@ -19,7 +22,12 @@ public sealed class StockingSurface
         readonly Transform[] bones;
         readonly Matrix4x4[] matrices;
         readonly Vector3[] rest, restNormals, blink;
-        internal Vector3 BindPosition(int index) => rest[index];
+        internal Vector3 BindPosition(int index) => (tideRest ?? rest)[index];
+        internal Vector3 BindNormal(int index) => restNormals[index];
+        internal void SetBindNormal(int index,Vector3 normal) => restNormals[index]=normal;
+        // The hidden sandal vertices are retained solely for ray picking.
+        internal void SetSandalPoint(int index,Vector3 point) => rest[index]=point;
+        internal void ApplyBindNormals() => reliefMesh.normals=restNormals;
         internal BodiceMotion bodice;
         internal Vector2[] bodiceWeights;
         readonly int[] sampled;
@@ -41,8 +49,10 @@ public sealed class StockingSurface
         Matrix4x4 worldToLocal;
         bool sampleNormals;
         static Vector3 ReadPoint(BinaryReader reader) => new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
-        public Part(BinaryReader reader, Transform root, string name, SkinnedMeshRenderer source = null)
+        internal Part(BinaryReader reader, Transform root, string name, SkinnedMeshRenderer source = null, YaeStockings garment = null)
         {
+            fitted=garment;
+            bool fittedCloth=garment!=null;
             renderer = source ? source : root.Find(name).GetComponent<SkinnedMeshRenderer>();
             bones = renderer.bones;
             // An additional face mesh needs depth testing, but no baked cloth data.
@@ -76,7 +86,7 @@ public sealed class StockingSurface
             {
                 poses = mesh.bindposes;
                 rest = mesh.vertices;
-                restNormals = name == "body" ? mesh.normals : new Vector3[count];
+                restNormals = name == "body" || fittedCloth ? mesh.normals : new Vector3[count];
                 weights = mesh.boneWeights;
             }
             else
@@ -184,7 +194,7 @@ public sealed class StockingSurface
                 // local displacements before transforming the node by its bones.
                 bool upper = (name == "body" || name == "hair" || name == "Body" || name == "Body2")
                     && node.bounds.max.y >= 1.03f && node.bounds.min.y <= 1.36f;
-                node.bounds.Expand(upper ? 2 * BodiceMotion.Limit + .002f : name == "body" ? .056f : .002f);
+                node.bounds.Expand(upper ? 2 * BodiceMotion.Limit + .002f : name == "body" ? .056f : fittedCloth ? .026f : .002f);
                 node.boneCount = nodeBones.Count - node.boneStart;
                 nodeBones.Sort(node.boneStart, node.boneCount, Comparer<int>.Default);
             }
@@ -211,6 +221,15 @@ public sealed class StockingSurface
                 node.boneCount = nodeBones.Count - node.boneStart;
             }
             pickBones = nodeBones.ToArray();
+            // Upper faces are already picked and drawn on the costume. Append
+            // their material continuation without duplicating the pick tree.
+            if(fittedCloth)
+            {
+                garment.JoinThigh(ref triangles,ref rest,ref restNormals,ref weights,poses);
+                Array.Resize(ref positions,rest.Length);
+                Array.Resize(ref normals,rest.Length);
+                Array.Resize(ref sampled,rest.Length);
+            }
         }
 
         // Interleave ten bits from each axis into a 30-bit Morton key.
@@ -267,12 +286,15 @@ public sealed class StockingSurface
 
         // Install stable lookup coordinates once. Tears never replace the
         // skinned mesh or invalidate its position, normal and tangent streams.
-        internal void PrepareRelief(Vector4[] bind)
+        // Tide's cylindrical chart is independent from its four authored UVs
+        // and from the actual bind positions used for skinning.
+        internal Vector3[] tideRest;
+        internal void PrepareRelief(Vector4[] bind, bool tide = false)
         {
+            if (tide) tideRest = (Vector3[])rest.Clone();
             hemBind = bind;
-            originalMesh=renderer.sharedMesh;
-            reliefMesh=UnityEngine.Object.Instantiate(originalMesh);
-            reliefMesh.name="Stocking skin";
+            // Fold and yarn offsets for a separate stocking are measured on
+            // its actual shell. Only the original body needs a relief mesh.
             relief=new Vector3[rest.Length];
             remaining=new Vector3[rest.Length];
             reliefChanged=new bool[rest.Length];
@@ -290,8 +312,12 @@ public sealed class StockingSurface
             }
             legBones=new int[used.Count];
             used.CopyTo(legBones);
-            if (legBones.Length > PaletteSize)
+            if (!tide && legBones.Length > PaletteSize)
                 throw new InvalidDataException("Leg rig exceeds the recovery shader palette");
+            if (fitted != null) return;
+            originalMesh=renderer.sharedMesh;
+            reliefMesh=UnityEngine.Object.Instantiate(originalMesh);
+            reliefMesh.name="Stocking skin";
             var remap = new int[poses.Length];
             for (int i = 0; i < legBones.Length; i++) remap[legBones[i]] = i;
             var jointIds = new Vector4[rest.Length];
@@ -314,10 +340,28 @@ public sealed class StockingSurface
                 uv[legVertices[k]]=recovery.UV(k);
             }
             recovery.Upload();
-            reliefMesh.SetUVs(3,uv);
-            reliefMesh.SetUVs(4,jointIds);
-            reliefMesh.SetUVs(5,jointWeights);
+            if (tide)
+            {
+                reliefMesh.SetUVs(4,bind);
+                reliefMesh.SetUVs(5,uv);
+            }
+            else
+            {
+                reliefMesh.SetUVs(3,uv);
+                reliefMesh.SetUVs(4,jointIds);
+                reliefMesh.SetUVs(5,jointWeights);
+            }
             renderer.sharedMesh=reliefMesh;
+        }
+
+        // Adjust only the rigid attachment on this actor's private mesh.
+        // The CPU picker must use the same bind positions as the renderer.
+        internal void FitRigidTrim(int joint,Func<int,Vector3> delta)
+        {
+            var vertices=reliefMesh.vertices;
+            for(int i=0;i<weights.Length;i++)
+                if(weights[i].boneIndex0==joint) rest[i]=vertices[i]+=delta(i);
+            reliefMesh.vertices=vertices;
         }
 
         int[] legVertices;
@@ -327,7 +371,7 @@ public sealed class StockingSurface
         internal void UpdateRelief(Vector4[] bind, StockingDamage damage, bool animate = false)
         {
             hemDamage = damage;
-            if (reliefRevision == damage.Revision) return;
+            if (fitted != null || reliefRevision == damage.Revision) return;
             recovery.Clear();
             pressureVertices.Clear();
             rising = animate && damage.Count > 0;
@@ -340,16 +384,17 @@ public sealed class StockingSurface
                 Vector2 radial = radialDirections[slot];
                 float height = damage.Relief(p, chartU[slot]);
                 float loss = height != 0 ? damage.SupportLoss(p, chartU[slot]) : 0;
-                relief[i] = new Vector3(radial.x, 0, radial.y) * (height * (1 - loss));
+                var axis = tideRest != null ? restNormals[i] : new Vector3(radial.x, 0, radial.y);
+                relief[i] = axis * (height * (1 - loss));
                 reliefChanged[i] = !previous.Equals(relief[i]);
                 remaining[i] = Vector3.zero;
-                rest[i] = (Vector3)p + relief[i];
+                rest[i] = (tideRest != null ? tideRest[i] : (Vector3)p) + relief[i];
                 if (relief[i].sqrMagnitude > 0 || (rising && previous.sqrMagnitude > 0))
                 {
                     float along = rising ? Mathf.Clamp01(Mathf.Abs(p.y - tear.point.y) / tear.height) : 0;
                     float delay = .03f + .13f * along;
                     float target = height * (1 - loss);
-                    float from = rising ? previous.x * radial.x + previous.z * radial.y : target;
+                    float from = rising ? Vector3.Dot(previous, axis) : target;
                     recovery.Set(slot, new Vector3(from, target, delay), loss);
                     pressureVertices.Add(new PressureVertex
                     {
@@ -404,12 +449,15 @@ public sealed class StockingSurface
                 if (hasHem)
                 {
                     float offset = bind[i].w < 0 ? hemOffsets.x : hemOffsets.y;
-                    offset += HosieryStyle.GripOffset(bind[i].w, chartU[slots[i]], hemGrip);
+                    float u = chartU[slots[i]];
+                    if (fitted != null || compactCuff)
+                        offset += YaeStockings.Drape(u, bind[i].w, hemTop, hemTop + offset);
+                    offset += HosieryStyle.GripOffset(bind[i].w, u, hemGrip);
                     // Match KnitHemSupport for both picking and the moving surface.
                     float depth = hemTop + offset - bind[i].y;
                     shape *= Mathf.SmoothStep(0, 1, Mathf.InverseLerp(-.001f, .001f, depth));
                 }
-                rest[i]=(Vector3)bind[i]+shape;
+                rest[i]=(tideRest != null ? tideRest[i] : (Vector3)bind[i])+shape;
                 remaining[i]=shape-relief[i];
             }
             hadRecovery=displaced;
@@ -421,7 +469,7 @@ public sealed class StockingSurface
         // same signed displacement as AdvanceRelief without a texture round trip.
         internal void SetReliefPalette(MaterialPropertyBlock state)
         {
-            if (!HasPressure) return;
+            if (!HasPressure || tideRest != null) return;
             var local = renderer.transform.worldToLocalMatrix;
             for (int k = 0; k < legBones.Length; k++)
             {
@@ -552,23 +600,26 @@ public sealed class StockingSurface
         Vector3 SurfacePosition(int vertex)
         {
             Vector3 position = rest[vertex];
+            if (fitted != null) return position + restNormals[vertex] * fitted.Rise(vertex);
             if (bodice != null && position.y > 1.03f) position = bodice.Displace(position, bodiceWeights[vertex]);
             if (!hasHem) return position;
             Vector4 p = hemBind[vertex];
             if (Mathf.Abs(p.w) != 1f) return position;
             float offset = p.w < 0 ? hemOffsets.x : hemOffsets.y;
             float ring = hemTop + offset;
-            if (ring < 0) return p;
+            var origin = tideRest != null ? tideRest[vertex] : (Vector3)p;
+            if (ring < 0) return origin;
             // Material support is wider than the visible roll during a fresh grab.
             float localRange = .121f + Mathf.Abs(hemGrip.z);
             if (p.y < Mathf.Min(hemTop, ring) - localRange || p.y > ring + localRange) return position;
             int slot = slots[vertex];
             float u = chartU[slot], arc = HosieryStyle.HemArc(p.w, u, hemGrip);
             float hem = ring + hemGrip.z * arc;
+            if (compactCuff) hem += YaeStockings.Drape(u, p.w, hemTop, ring);
             if (hemDamage != null && hemDamage.Count != 0 && hem != hemTop)
             {
                 float material = HosieryStyle.MaterialHeight(p.y, hemTop, hem);
-                if (p.y > hem) position = p;
+                if (p.y > hem) position = origin;
                 else if (material != p.y)
                 {
                     float overlap = HosieryStyle.FoldOverlap(p.y, hemTop, hem);
@@ -577,32 +628,37 @@ public sealed class StockingSurface
                     if (lastRelease > 0)
                         height *= Contact(p, reliefAnchor, radial, StockingDamage.Radial(reliefAnchor).normalized, reliefRadius, lastRelease);
                     height *= Mathf.SmoothStep(0, 1, Mathf.InverseLerp(-.001f, .001f, hem - p.y));
-                    position = (Vector3)p + new Vector3(radial.x, 0, radial.y) * height;
+                    position = origin + (tideRest != null ? restNormals[vertex] : new Vector3(radial.x, 0, radial.y)) * height;
                 }
             }
             float gather = Mathf.SmoothStep(0, 1, -offset / .24f);
-            float welt = HosieryStyle.HemRelief(hem - p.y, p.y, gather, arc, hemGrip.w);
-            return position + restNormals[vertex] * (welt + HosieryStyle.RollRelief(p.y, hemTop, hem));
+            float rise = compactCuff ? YaeStockings.Profile(p.y, u, p.w, hem, gather, arc, hemGrip.w)
+                : HosieryStyle.HemRelief(hem - p.y, p.y, gather, arc, hemGrip.w) + HosieryStyle.RollRelief(p.y, hemTop, hem);
+            // The closed toe bridge and shoe clearance share the original
+            // skinned foot. Blend out the physical rim over the instep.
+            if (tideRest != null) rise *= Mathf.SmoothStep(0,1,Mathf.InverseLerp(.14f,.23f,p.y));
+            return position + restNormals[vertex] * rise;
+        }
+
+        internal Vector3 WorldVertex(int i, bool surface)
+        {
+            var p = surface ? SurfacePosition(i) : BindPosition(i);
+            if (blink != null) p += blink[i]*(renderer.GetBlendShapeWeight(0)*.01f);
+            var w = weights[i];
+            Vector3 Bone(int id) => bones[id].TransformPoint(poses[id].MultiplyPoint3x4(p));
+            Vector3 v = Bone(w.boneIndex0)*w.weight0;
+            if (w.weight1 > 0) v += Bone(w.boneIndex1)*w.weight1;
+            if (w.weight2 > 0) v += Bone(w.boneIndex2)*w.weight2;
+            if (w.weight3 > 0) v += Bone(w.boneIndex3)*w.weight3;
+            return v;
         }
 
         // Only reskin the three picked vertices after garment simulation.
         // This also follows a hem between two independently moving pins.
         public Vector3 Contact(int triangle, Vector3 bary)
         {
-            Vector3 World(int i)
-            {
-                var p = SurfacePosition(i);
-                if (blink != null) p += blink[i]*(renderer.GetBlendShapeWeight(0)*.01f);
-                var w = weights[i];
-                Vector3 Bone(int id) => bones[id].TransformPoint(poses[id].MultiplyPoint3x4(p));
-                Vector3 v = Bone(w.boneIndex0)*w.weight0;
-                if (w.weight1 > 0) v += Bone(w.boneIndex1)*w.weight1;
-                if (w.weight2 > 0) v += Bone(w.boneIndex2)*w.weight2;
-                if (w.weight3 > 0) v += Bone(w.boneIndex3)*w.weight3;
-                return v;
-            }
-            return World(triangles[triangle])*bary.x + World(triangles[triangle+1])*bary.y
-                + World(triangles[triangle+2])*bary.z;
+            return WorldVertex(triangles[triangle],true)*bary.x + WorldVertex(triangles[triangle+1],true)*bary.y
+                + WorldVertex(triangles[triangle+2],true)*bary.z;
         }
 
         public void SampleTriangle(int triangle)
@@ -612,12 +668,12 @@ public sealed class StockingSurface
             Skin(triangles[triangle + 2]);
         }
 
-        internal void Skin(int i)
+        internal void Skin(int i, bool followSurface = true)
         {
             if (sampled[i] == generation)
                 return;
             sampled[i] = generation;
-            var p = SurfacePosition(i);
+            var p = followSurface ? SurfacePosition(i) : rest[i];
             if (blink != null)
                 p += blink[i] * blinkWeight;
             var w = weights[i];
@@ -646,6 +702,9 @@ public sealed class StockingSurface
     {
         public Part part;
         public bool hit, cloth, hem;
+        internal int sandalSide, foldedSide;
+        internal bool anklet;
+        internal bool Pickup => anklet || foldedSide != 0 || sandalSide != 0;
         public GrabRegion region;
         public Vector3 center;
         public Vector3 world, bary;
@@ -653,23 +712,149 @@ public sealed class StockingSurface
         public int triangle;
     }
 
+    // A sheet seen almost edge-on can be thinner than a fingertip. After
+    // a direct miss, find the closest actual strand or shoe in a small
+    // screen-space cone. This also keeps the grip on the mesh at any zoom.
+    internal struct FloorGrip
+    {
+        readonly Ray world;
+        float slope;
+        internal Hit best;
+
+        internal FloorGrip(Camera camera, Vector2 pixel, float radius)
+        {
+            world = camera.ScreenPointToRay(pixel);
+            slope = 2 * radius / camera.pixelHeight * Mathf.Tan(camera.fieldOfView * .5f * Mathf.Deg2Rad);
+            best = default;
+        }
+
+        internal void Consider(Transform placement, Mesh mesh, Vector3[] points, int side, bool shoe) =>
+            Consider(placement.localToWorldMatrix,mesh,points,side,shoe);
+
+        internal void Consider(Matrix4x4 placement, Mesh mesh, Vector3[] points, int side, bool shoe)
+        {
+            var inverse = placement.inverse;
+            var ray = new Ray(inverse.MultiplyPoint3x4(world.origin),inverse.MultiplyVector(world.direction));
+            var box = mesh.bounds;
+            box.Expand(2*slope*(Vector3.Distance(box.center,ray.origin)+box.extents.magnitude));
+            if (!box.IntersectRay(ray)) return;
+            int found = -1;
+            float limit = slope*slope;
+            for (int k=0; k<points.Length; k++)
+            {
+                var delta = points[k]-ray.origin;
+                float z = Vector3.Dot(delta,ray.direction);
+                if (z <= 0) continue;
+                float r2 = (delta-z*ray.direction).sqrMagnitude;
+                if (r2 >= z*z*limit) continue;
+                limit = r2/(z*z);
+                found = k;
+            }
+            if (found < 0) return;
+            slope = Mathf.Sqrt(limit);
+            best = new Hit { hit = true, world = placement.MultiplyPoint3x4(points[found]),
+                sandalSide = shoe ? side : 0, foldedSide = shoe ? 0 : side };
+        }
+    }
+
     public readonly Part body;
-    readonly Part[] parts;
+    internal YaeStockings fitted;
+    Part[] parts;
+    internal Part AddFeet(Transform root, SkinnedMeshRenderer feet, YaeStockings garment=null)
+    {
+        var part = new Part(null, root, feet.name, feet, garment);
+        Array.Resize(ref parts, parts.Length + 1);
+        parts[parts.Length - 1] = part;
+        return part;
+    }
+    // Captured outfits use a common bone palette across several material meshes.
+    internal readonly Part[] outfitParts;
+    internal readonly StockingSurface original;
+    internal SkinnedMeshRenderer toeFabric;
+    internal TideStockings tideStockings;
+    internal void ApplyFabricBlock(MaterialPropertyBlock state)
+    {
+        if (original != null)
+        {
+            original.ApplyFabricBlock(state);
+            return;
+        }
+        fitted?.Apply(state);
+        tideStockings?.Apply(state);
+        if (toeFabric)
+        {
+            toeFabric.enabled = state != null;
+            toeFabric.SetPropertyBlock(state);
+        }
+        if (outfitParts != null) body.renderer.SetPropertyBlock(state, materialIndex);
+        else body.renderer.SetPropertyBlock(state);
+    }
     internal readonly Part hair;
     public readonly Vector4[] bind;
+    internal Vector4[] upperChart;
     public readonly Vector2[] uv;
     public readonly Color[] colors;
     public readonly StockingGrid grid;
     public readonly Matrix4x4[] poses;
     public readonly BoneWeight[] weights;
     readonly byte[] mask;
+    readonly bool paintedStockings;
+    internal readonly bool NeedsLegShading;
     readonly int width, height;
     public Transform Space => body.renderer.transform;
 
     public readonly int materialIndex;
-    public StockingSurface(Transform root, SkinnedMeshRenderer source = null, TextAsset data = null, int materialIndex = 0, SkinnedMeshRenderer face = null)
+
+    internal readonly float tideScale;
+    internal bool Tide => tideScale > 0;
+    internal bool SeparateChart => Tide || fitted != null;
+    internal StockingSurface(Part actor, Vector4[] chart, int slot, float scale)
+    {
+        body = actor;
+        outfitParts = parts = new[] { actor };
+        materialIndex = slot;
+        tideScale = scale;
+        bind = chart;
+        poses = actor.poses;
+        weights = actor.weights;
+        var mesh = actor.renderer.sharedMesh;
+        uv = mesh.uv;
+        colors = mesh.colors;
+        grid = StockingGrid.Subdivide(bind, actor.triangles, 3);
+        actor.compactCuff = true;
+        actor.PrepareRelief(bind, true);
+    }
+
+    // A fitted stocking has its own skinned topology. The chart is only a
+    // material coordinate system, never a replacement for its bind positions.
+    internal StockingSurface(StockingSurface owner, Part cloth, Vector4[] chart)
+    {
+        original = owner;
+        body = cloth;
+        fitted = cloth.fitted;
+        bind = chart;
+        poses = cloth.poses;
+        weights = cloth.weights;
+        uv = cloth.renderer.sharedMesh.uv;
+        colors = cloth.renderer.sharedMesh.colors;
+        int lower=uv.Length;
+        Array.Resize(ref uv,bind.Length);
+        Array.Resize(ref colors,bind.Length);
+        for(int i=lower;i<bind.Length;i++)
+        {
+            uv[i]=uv[lower-1];
+            colors[i]=colors[lower-1];
+        }
+        grid = new StockingGrid(bind, cloth.triangles);
+        cloth.PrepareRelief(bind);
+    }
+
+    public StockingSurface(Transform root, SkinnedMeshRenderer source = null, TextAsset data = null, int materialIndex = 0, SkinnedMeshRenderer face = null, SkinnedMeshRenderer[] outfit = null, SkinnedMeshRenderer longHair = null)
     {
         this.materialIndex=materialIndex;
+        paintedStockings = root.TryGetComponent<StarRailWardrobeActor>(out var actor) && actor.characterId=="Raiden";
+        // Keqing and Raiden have fabric painted into the base leg texture.
+        NeedsLegShading = !source || paintedStockings;
         var bytes = data ? data : Resources.Load<TextAsset>("Stockings/Surface");
         if (!bytes)
             throw new InvalidDataException("Run Tools/Stockings/Bake interaction data");
@@ -680,7 +865,18 @@ public sealed class StockingSurface
             height = reader.ReadInt32();
             mask = reader.ReadBytes((width * height + 7) / 8);
             body = new Part(reader, root, "body",source);
-            parts = face ? new[] {body, new Part(null, root, "face", face)} :
+            if (outfit != null)
+            {
+                parts = outfitParts = new Part[outfit.Length];
+                for (int i = 0; i < outfit.Length; i++)
+                    parts[i] = outfit[i] == source ? body : new Part(null, root, outfit[i].name, outfit[i]);
+            }
+            else if (longHair)
+            {
+                hair = new Part(null, root, "EffectHair", longHair);
+                parts = new[] {body, hair, new Part(null, root, "face", face)};
+            }
+            else parts = face ? new[] {body, new Part(null, root, "face", face)} :
                 source ? new[] {body} : new[]
             {
                 body,
@@ -716,8 +912,11 @@ public sealed class StockingSurface
                            a.z*w.x + b.z*w.y + c.z*w.z);
     }
 
-    internal bool IsCloth(Vector2 tex)
+    internal bool IsCloth(Vector2 tex, float bindHeight)
     {
+        if (Tide || body.fitted != null) return true;
+        // Match ToonBody's painted leg band below the upper thigh.
+        if (paintedStockings && bindHeight < (upperChart!=null ? .823f : .755f)) return true;
         int bit = Mathf.FloorToInt(Mathf.Repeat(tex.y, 1) * height) * width + Mathf.FloorToInt(Mathf.Repeat(tex.x, 1) * width);
         return (mask[bit >> 3] & (1 << (bit & 7))) != 0;
     }
@@ -728,7 +927,10 @@ public sealed class StockingSurface
         float distance = float.PositiveInfinity;
         foreach (var part in parts)
         {
-            if (!part.renderer.isVisible || !part.renderer.bounds.IntersectRay(ray))
+            // WuwaCamera draws Tide actors through a CommandBuffer pass, so
+            // Renderer.isVisible can stay false even while they are on screen.
+            if (!part.renderer.enabled || (part.tideRest == null && !part.renderer.isVisible) ||
+                !part.renderer.bounds.IntersectRay(ray))
                 continue;
             part.BeginSample(false);
             var tr = part.renderer.transform;
@@ -742,6 +944,7 @@ public sealed class StockingSurface
                 for (int entry = start; entry < end; entry++)
                 {
                     int i = part.TriangleAt(entry);
+                    if (part.hiddenTriangles != null && part.hiddenTriangles[i / 3]) continue;
                     part.SampleTriangle(i);
                     int a = ids[i], b = ids[i + 1], c = ids[i + 2];
                     Vector3 p = part.positions[a], e = part.positions[b] - p, f = part.positions[c] - p;
@@ -760,8 +963,9 @@ public sealed class StockingSurface
                     float d = Vector3.Dot(f, q) / det;
                     if (d < 0 || d > distance || (d == distance && (best.part != part || i >= best.triangle)))
                         continue;
-                    distance = d;
                     var w = new Vector3(1 - u - v, u, v);
+                    if(part.fitted!=null && !part.fitted.Covered(i,w)) continue;
+                    distance = d;
                     best = new Hit
                     {
                         part = part,
@@ -781,41 +985,60 @@ public sealed class StockingSurface
     public Hit Pick(Ray ray, StockingDamage damage, Vector2 hemOffsets = default, Vector4 hemGrip = default)
     {
         var best = PickNearest(ray, parts);
+        if(best.part?.fitted!=null)
+        {
+            best.bind=best.part.fitted.Chart(best.triangle,best.bary);
+            return FabricHit(best,damage,hemOffsets,hemGrip);
+        }
         if (best.part != body) return best;
         var ids = body.triangles;
         int i = best.triangle;
         int a = ids[i], b = ids[i + 1], c = ids[i + 2];
         var w = best.bary;
-        Vector4 anchor = bind[a] * w.x + bind[b] * w.y + bind[c] * w.z;
+        var chart=upperChart ?? bind;
+        Vector4 anchor = chart[a] * w.x + chart[b] * w.y + chart[c] * w.z;
         // Match StockingGrid.Bake exactly. A mixed boundary face has
         // no subdivided cloth triangle, even very close to a leg vertex.
-        if (Mathf.Abs(bind[a].w) != 1 || bind[b].w != bind[a].w || bind[c].w != bind[a].w)
+        if (Mathf.Abs(chart[a].w) != 1 || chart[b].w != chart[a].w || chart[c].w != chart[a].w)
             return best;
         Vector2 tex = uv[a] * w.x + uv[b] * w.y + uv[c] * w.z;
         best.bind = anchor;
-        best.center = anchor;
-        if (!IsCloth(tex)) return best;
+        best.center=anchor;
+        if (!IsCloth(tex,anchor.y)) return best;
+        best=FabricHit(best,damage,hemOffsets,hemGrip);
+        if(best.cloth && fitted!=null && anchor.y>=YaeLegMesh.Hem)
+            fitted.MapUpperHit(ref best);
+        return best;
+    }
+
+    Hit FabricHit(Hit best,StockingDamage damage,Vector2 hemOffsets,Vector4 hemGrip)
+    {
+        Vector4 anchor=best.bind;
+        best.center=anchor;
         var style = damage.Style;
         float depth = style.HemHeight(anchor.w, hemOffsets) - anchor.y;
         bool cuff = false;
         if (style.HasHem)
         {
-            float arc = hemGrip.y * anchor.w > 0 ? HosieryStyle.HemArc(anchor.w, StockingDamage.U(anchor), hemGrip) : 0;
-            depth += hemGrip.z * arc;
+            float hem = style.LocalHem(anchor.w, StockingDamage.U(anchor), hemOffsets, hemGrip);
+            depth = hem - anchor.y;
             // The folded lace takes up less leg height. Test its material
             // courses so the grip follows the fine braid at the bottom.
-            float hem = depth + anchor.y;
             float material = HosieryStyle.MaterialHeight(anchor.y, style.Top, hem);
             float drop = Mathf.Max(0, style.Top - hem);
             float foldedGrip = HosieryStyle.FoldWidth(drop) *
                 Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.006f, .040f, drop));
             cuff = hem >= 0 && depth >= -.014f &&
-                (style.Top - material <= .0645f || depth <= foldedGrip);
+                (style.Top - material <= style.GripLength || depth <= foldedGrip);
         }
         if ((depth >= 0 || cuff) && !damage.Open(anchor))
         {
-            best.cloth = depth >= 0;
-            best.hem = cuff;
+            // Only a shoe owns the toe/sole while it is still sliding off.
+            best.cloth = depth >= 0 && (best.part.fitted==null || anchor.y>.136f || best.part.fitted.Unshod(anchor.w));
+            // A hidden opening can be pulled from the visible upper thigh.
+            // Once rolled down only the actual cuff is a handle.
+            best.hem = cuff || (style.FullLength && style.HemHeight(anchor.w,hemOffsets)>=(Tide ? TideStockings.Tucked : YaeLegMesh.Hem) &&
+                anchor.y>=(Tide ? .485f : .594f) && depth>=0);
         }
         return best;
     }

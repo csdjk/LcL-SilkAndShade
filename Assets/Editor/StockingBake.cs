@@ -242,10 +242,12 @@ public static class StockingBake
     [MenuItem("Tools/Stockings/Build local WebGL")]
     public static void BuildWeb() => BuildWebAt("Build/StockingsWeb");
 
-    internal static void BuildWebAt(string output, string bundleManifest = null)
+    internal static void BuildWebAt(string output, string bundleManifest = null, bool includeTide = false)
     {
         var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions {
-            scenes = new[] { "Assets/Scenes/Main.unity" },
+            scenes = includeTide
+                ? new[] { "Assets/Scenes/Main.unity", "Assets/WuwaURP/KatixiyaTide.unity" }
+                : new[] { "Assets/Scenes/Main.unity" },
             target = BuildTarget.WebGL, locationPathName = output, options = BuildOptions.None,
             assetBundleManifestPath = bundleManifest,
             extraScriptingDefines = bundleManifest == null ? Array.Empty<string>() : new[] { "VIEWER_ACTOR_BUNDLES" }

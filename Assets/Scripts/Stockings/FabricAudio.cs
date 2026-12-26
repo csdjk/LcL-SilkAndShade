@@ -135,8 +135,13 @@ internal sealed class FabricAudio : IDisposable
     public void Cancel()
     {
         speed = tension = 0;
-        friction.Stop();
-        friction.volume = 0;
+        // On Play Mode exit the camera's AudioSources can be destroyed before
+        // TideOutfit.OnDisable calls Cancel on the shared audio instance.
+        if (friction)
+        {
+            friction.Stop();
+            friction.volume = 0;
+        }
     }
 
     public void Dispose()

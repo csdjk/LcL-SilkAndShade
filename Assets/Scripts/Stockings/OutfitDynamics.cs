@@ -29,9 +29,11 @@ internal sealed class OutfitDynamics
         switch (name.Split(' ')[0])
         {
             case "+HairB": return new Profile(Group.Mane, 12, .51f, 32, .40f, .004f, .039f);
+            case "+HairF":
             case "+HairS": return new Profile(Group.Lock, 17, .52f, 27, .076f, .004f, .011f);
             case "+Fringe": return new Profile(Group.Fringe, 21, .60f, 14, .032f, .002f, .0035f);
             case "+EardropS": return new Profile(Group.Earring, 21, .32f, 52, .055f, 0, .004f);
+            case "+HemB":
             case "+SkirtS": return new Profile(Group.Train, 13, .57f, 58, .36f, .006f, .032f);
             case "+SkirtB": return new Profile(Group.Bow, 16, .56f, 23, .105f, .003f, .009f);
             case "+HemF": return new Profile(Group.Hem, 15, .58f, 87, .103f, .009f, .008f);
@@ -40,12 +42,46 @@ internal sealed class OutfitDynamics
             case "+UpperArmTwist":
                 if (name.EndsWith("A02")) return new Profile(Group.Cuff, 25, .70f, 6, .021f, .010f, .001f);
                 break;
+            case "+BowknotB": case "+BowknotF":
             case "+BowknotS": return new Profile(Group.Bow, 17, .51f, 33, .144f, .005f, .013f);
             case "+LetF": case "+LetB": return new Profile(Group.Tassel, 20, .39f, 46, .055f, .001f, .007f);
             case "+PendantF": return new Profile(Group.Pendant, 21, .48f, 24, .032f, .002f, .001f);
             case "+ArmLetsS": case "+LegBagS": case "+WaistBagB":
                 return new Profile(Group.Trim, 27, .72f, 8, .018f, .006f, .0005f);
         }
+        return default;
+    }
+
+    // The Tide rig faces -Z. Keep the authored front drape correction and
+    // constrain its secondary motion to short, mostly lateral excursions.
+    static Profile TideProfile(string name, bool fleur)
+    {
+        if (name.StartsWith(fleur ? "Bone_Skirt" : "Bone_Skirt00"))
+            return new Profile(Group.Bow, 21, .78f, 6, .025f, .001f, .002f);
+        if (name.Length < 14 || !int.TryParse(name.Substring(9, 3), out int id)) return default;
+        if (name.StartsWith("Bone_Hair"))
+        {
+            if (id >= (fleur ? 61 : 23)) return new Profile(Group.Mane, 14, .62f, 23, .19f, .001f, .024f);
+            if (id >= 11) return new Profile(Group.Lock, 19, .68f, 12, .042f, .001f, .006f);
+            return new Profile(Group.Fringe, 23, .74f, 6, .012f, 0, .002f);
+        }
+        if (!name.StartsWith("Bone_Piao")) return default;
+        if (fleur)
+        {
+            if (id >= 91) return new Profile(Group.Pendant, 19, .62f, 14, .032f, 0, .004f);
+            if (id >= 51) return new Profile(Group.Train, 17, .71f, 14, .078f, .002f, .01f);
+            if (id >= 31 && id <= 37) return new Profile(Group.Bow, 21, .78f, 6, .022f, .001f, .002f);
+            return default;
+        }
+        if (id >= 1 && id <= 3) return new Profile(Group.Earring, 23, .70f, 8, .014f, 0, .002f);
+        if (id == 31) return new Profile(Group.Sleeve, 22, .79f, 6, .028f, 0, .003f);
+        if (id == 41 || id == 42) return new Profile(Group.Train, 23, .80f, 5, .018f, 0, .002f);
+        if (id == 51 || id == 52) return new Profile(Group.Pendant, 17, .62f, 14, .032f, 0, .005f);
+        if (id >= 32 && id <= 37) return new Profile(Group.Sleeve, 13, .61f, 26, .21f, .002f, .03f);
+        if (id >= 43 && id <= 48) return new Profile(Group.Train, 16, .69f, 16, .095f, .002f, .015f);
+        if (id >= 23 && id <= 26) return new Profile(Group.Bow, 20, .74f, 7, .034f, .001f, .003f);
+        if (id == 27 || id == 28) return new Profile(Group.Pendant, 19, .52f, 22, .042f, 0, .004f);
+        if (id >= 11 && id <= 15) return new Profile(Group.Earring, 20, .51f, 18, .023f, 0, .003f);
         return default;
     }
 
@@ -76,8 +112,11 @@ internal sealed class OutfitDynamics
     }
 
     readonly Transform root;
-    readonly StockingSurface.Part part;
-    readonly Joint[] palette;
+    readonly StarRailWardrobeActor raiden;
+    readonly Transform chestLeft, chestRight;
+    readonly SkinnedMeshRenderer longHair;
+    readonly bool tide;
+    readonly Dictionary<StockingSurface.Part, Joint[]> palettes = new Dictionary<StockingSurface.Part, Joint[]>();
     readonly List<Joint> joints = new List<Joint>();
     readonly Capsule[] capsules;
     StockingSurface.Hit grip;
@@ -85,39 +124,60 @@ internal sealed class OutfitDynamics
     Vector3 travel;
     float time, windGain;
 
-    public OutfitDynamics(Transform root, Dictionary<string, Transform> rig, StockingSurface.Part part)
+    public OutfitDynamics(Transform root, Dictionary<string, Transform> rig, StockingSurface surface, StockingSurface.Part tidePart = null)
     {
         this.root = root;
-        this.part = part;
-        var bones = part.renderer.bones;
-        palette = new Joint[bones.Length];
-        var map = new Dictionary<Transform, Joint>();
-        for (int i = 0; i < bones.Length; i++)
+        if (root.TryGetComponent<StarRailWardrobeActor>(out var actor) && actor.characterId == "Raiden")
         {
-            var bone = bones[i];
-            if (!bone) continue;
-            var profile = ProfileFor(bone.name);
-            if (profile.group == Group.None) continue;
-            var joint = new Joint { bone = bone, profile = profile,
-                side = bone.name.Contains(" L ") ? -1 : bone.name.Contains(" R ") ? 1 : 0 };
-            palette[i] = joint;
-            map.Add(bone, joint);
+            raiden = actor;
+            chestLeft = rig["+Breast L A01"];
+            chestRight = rig["+Breast R A01"];
         }
-        // A terminal bone often has no tip transform. Use its weighted centre
-        // in bone space so a pendant swings from its attachment, not its middle.
-        for (int i = 0; i < part.weights.Length; i++)
+        tide = tidePart != null;
+        bool fleur = tide && root.name == "Fleurdelys";
+        longHair = actor ? actor.longHair : null;
+        var parts = tidePart != null ? new[] { tidePart } :
+            surface.outfitParts ?? (longHair ? new[] {surface.body, surface.hair} : new[] {surface.body});
+        var map = new Dictionary<Transform, Joint>();
+        foreach (var part in parts)
         {
-            var w = part.weights[i];
-            Add(w.boneIndex0, w.weight0);
-            Add(w.boneIndex1, w.weight1);
-            Add(w.boneIndex2, w.weight2);
-            Add(w.boneIndex3, w.weight3);
-            void Add(int id, float amount)
+            // Bone indices belong to a renderer. Share the solver joint only when
+            // two slots reference the same transform.
+            var bones = part.renderer.bones;
+            var palette = new Joint[bones.Length];
+            palettes.Add(part, palette);
+            for (int i = 0; i < bones.Length; i++)
             {
-                if (amount <= 0 || palette[id] == null) return;
-                var node = palette[id];
-                node.mass += amount;
-                node.tip += part.poses[id].MultiplyPoint3x4(part.BindPosition(i)) * amount;
+                var bone = bones[i];
+                if (!bone) continue;
+                if (map.TryGetValue(bone, out var existing)) { palette[i] = existing; continue; }
+                var profile = tidePart != null ? TideProfile(bone.name, fleur) : ProfileFor(bone.name);
+                if (profile.group == Group.None) continue;
+                // On Raiden the +SleeveB chains are the two crossed back panels.
+                // Exclude them from the solver and hit voting, including wind.
+                if (raiden && profile.group == Group.Sleeve) continue;
+                var joint = new Joint { bone = bone, profile = profile,
+                    side = tidePart != null ? (bone.name.EndsWith("_L") ? 1 : bone.name.EndsWith("_R") ? -1 : 0) :
+                           bone.name.Contains(" L ") ? -1 : bone.name.Contains(" R ") ? 1 : 0 };
+                palette[i] = joint;
+                map.Add(bone, joint);
+            }
+            // A terminal bone often has no tip transform. Use its weighted centre
+            // in bone space so a pendant swings from its attachment, not its middle.
+            for (int i = 0; i < part.weights.Length; i++)
+            {
+                var w = part.weights[i];
+                Add(w.boneIndex0, w.weight0);
+                Add(w.boneIndex1, w.weight1);
+                Add(w.boneIndex2, w.weight2);
+                Add(w.boneIndex3, w.weight3);
+                void Add(int id, float amount)
+                {
+                    if (amount <= 0 || palette[id] == null) return;
+                    var node = palette[id];
+                    node.mass += amount;
+                    node.tip += part.poses[id].MultiplyPoint3x4(part.BindPosition(i)) * amount;
+                }
             }
         }
         // Hierarchy order matters. Sample all undisturbed tips first, then
@@ -127,7 +187,7 @@ internal sealed class OutfitDynamics
             if (!map.TryGetValue(t, out var j) || j.mass <= .001f) continue;
             j.tip /= j.mass;
             j.chain = j;
-            if (map.TryGetValue(t.parent, out var parent) && parent.profile.group == j.profile.group)
+            if (map.TryGetValue(t.parent, out var parent) && parent.mass > .001f && parent.profile.group == j.profile.group)
             {
                 j.chain = parent.chain;
                 j.depth = parent.depth + 1;
@@ -138,17 +198,37 @@ internal sealed class OutfitDynamics
             else if (j.profile.group == Group.Tassel && parent != null)
                 j.panel = parent.panel;
             j.phase = (float)j.profile.group * 1.81f + j.side * .44f + joints.Count * .09f;
+            if (raiden)
+            {
+                // Keep the braid anchored at the nape and let its six links
+                // return progressively later, all the way to the tassel.
+                if (j.profile.group == Group.Mane)
+                    j.profile = new Profile(Group.Mane, Mathf.Lerp(14f,7.6f,j.depth/5f), .44f, 36, .46f, .002f, .078f);
+                else if (j.profile.group == Group.Lock)
+                    j.profile = new Profile(Group.Lock, Mathf.Lerp(15f,11f,j.depth/2f), .46f, 31, .092f, .003f, .018f);
+                else if (j.profile.group == Group.Fringe)
+                    j.profile = new Profile(Group.Fringe, 16, .54f, 8, .018f, .001f, .005f);
+                else if (j.profile.group == Group.Cuff)
+                    j.profile = new Profile(Group.Cuff, 27, .78f, 5, .020f, .006f, .0008f);
+            }
+            if (longHair && j.profile.group == Group.Mane)
+                j.profile = new Profile(Group.Mane, Mathf.Lerp(15,9,j.depth/3f), .56f, 28, .27f, .001f, .061f);
             joints.Add(j);
         }
-        capsules = BuildCapsules(rig);
+        capsules = BuildCapsules(rig, tidePart != null);
     }
 
-    Capsule[] BuildCapsules(Dictionary<string,Transform> rig)
+    Capsule[] BuildCapsules(Dictionary<string,Transform> rig, bool tide)
     {
         var barriers = new List<Capsule>();
         void Guard(string a, string b, float radius, float up = 0)
         {
-            if (!rig.TryGetValue("Bip001 "+a, out var start) || !rig.TryGetValue("Bip001 "+b, out var end)) return;
+            string Key(string joint) => tide ? "Bip001" + joint.Replace(" ", "") : "Bip001 " + joint;
+            if (!rig.TryGetValue(Key(a), out var start) || !rig.TryGetValue(Key(b), out var end))
+            {
+                if (tide) throw new System.InvalidOperationException("Missing Tide capsule: " + a + "/" + b);
+                return;
+            }
             barriers.Add(new Capsule { a = start, b = end, radius = radius,
                 shift = start.InverseTransformDirection(root.up * up) });
         }
@@ -168,7 +248,8 @@ internal sealed class OutfitDynamics
 
     Joint Resolve(StockingSurface.Hit hit)
     {
-        if (!hit.hit || hit.part != part || hit.cloth || hit.hem) return null;
+        var part = hit.part;
+        if (!hit.hit || part == null || hit.cloth || hit.hem || !palettes.TryGetValue(part, out var palette) || !part.renderer.enabled) return null;
         foreach (var j in joints) j.pick = 0;
         float total = 0;
         for (int corner = 0; corner < 3; corner++)
@@ -212,7 +293,11 @@ internal sealed class OutfitDynamics
             // metal pieces and the opposite sleeve remain independent.
             if (j.profile.group == group)
             {
-                if (group == Group.Fringe) gain = Mathf.Max(gain, j.side * selected.side < 0 ? .08f : .3f);
+                if (group == Group.Fringe)
+                {
+                    bool opposite = j.side * selected.side < 0;
+                    gain = Mathf.Max(gain, raiden ? (opposite ? .28f : .64f) : (opposite ? .08f : .3f));
+                }
                 if (group == Group.Sleeve && j.side == selected.side) gain = Mathf.Max(gain, .55f);
             }
             if (group == Group.Cuff && j.profile.group == Group.Sleeve && j.side == selected.side)
@@ -221,6 +306,8 @@ internal sealed class OutfitDynamics
             float fraction = Vector3.Distance(socket, j.bone.TransformPoint(j.tip)) /
                 Mathf.Max(.018f, Vector3.Distance(socket, hit.world));
             j.follow = gain * Mathf.Clamp(fraction, .08f, 1.28f);
+            if (raiden && (group == Group.Mane || group == Group.Lock))
+                j.follow *= Mathf.Lerp(.48f, 1f, fraction);
             if (selected.panel != null && j.panel != null && j.profile.group == selected.panel.profile.group)
             {
                 // Pull both rails at the centre seam, but let the opposite
@@ -267,6 +354,23 @@ internal sealed class OutfitDynamics
             point += n * Mathf.Max(0, floor - Vector3.Dot(d,n));
         }
         return point;
+    }
+
+    // The long front lock must stay on the front side even if a turn crosses
+    // the chest in one frame. Sample the animated joints after BodiceMotion.
+    Vector3 ClearChest(Vector3 tip, float scale)
+    {
+        var front = root.forward;
+        var down = root.up * (.020f * scale);
+        float radius = .107f * scale;
+        float Clearance(Transform bone)
+        {
+            var delta = tip - (bone.position - down);
+            float z = Vector3.Dot(delta, front);
+            float square = radius * radius - (delta - z*front).sqrMagnitude;
+            return square > 0 ? Mathf.Max(0, Mathf.Sqrt(square) - z) : 0;
+        }
+        return tip + front * Mathf.Max(Clearance(chestLeft), Clearance(chestRight));
     }
 
     // Bend around the waistband instead of translating a tip straight into
@@ -317,20 +421,23 @@ internal sealed class OutfitDynamics
         Vector3 pull = Vector3.zero, panelPull = Vector3.zero, reference = Vector3.zero;
         if (selected != null)
         {
-            reference = part.Contact(grip.triangle, grip.bary);
+            reference = grip.part.Contact(grip.triangle, grip.bary);
             pull = panelPull = travel + grip.world - reference;
             // Smooth saturation rather than a hard stop at maximum tension.
             float limit = selected.profile.travel * scale;
             pull /= Mathf.Sqrt(1 + pull.sqrMagnitude / (limit * limit));
         }
+        bool hideLocks = longHair && !longHair.enabled;
         foreach (var j in joints)
         {
+            if (hideLocks && j.profile.group == Group.Mane) continue;
             j.rest = j.bone.TransformPoint(j.tip);
             j.pivot = j.bone.position;
         }
         foreach (var j in joints)
         {
             var p = j.profile;
+            if (hideLocks && p.group == Group.Mane) continue;
             Vector3 arm = j.rest - j.pivot;
             float length = arm.magnitude;
             if (length < .0001f) continue;
@@ -338,6 +445,9 @@ internal sealed class OutfitDynamics
             float distance = (j.rest - j.chain.pivot).magnitude;
             float softness = Mathf.Clamp01(distance / Mathf.Max(.01f, p.travel * scale * 1.8f));
             float lag = .12f + .52f * softness;
+            bool hair = raiden && (p.group == Group.Mane || p.group == Group.Lock || p.group == Group.Fringe);
+            if (hair) lag = .10f + .75f * softness;
+            if (raiden && p.group == Group.Cuff) lag = .04f;
             // Relative motion lets the free end lag a turn. A camera reset or
             // reactivation should never cause a full revolution of the chain.
             if (j.initialized)
@@ -346,6 +456,11 @@ internal sealed class OutfitDynamics
             j.initialized = true;
             Vector3 target = (breeze + root.right * (.29f * Mathf.Sin(time * 2.76f + j.phase)))
                 * (scale * p.breeze * softness * windGain);
+            if (hair && raiden.Idle)
+            {
+                float wave = Mathf.Sin(time * 1.6f + j.chain.phase - j.depth * .38f);
+                target += root.right * (wave * scale * p.breeze * softness * .34f);
+            }
             bool panel = p.group == Group.Hem || p.group == Group.Train;
             if (driven && panel)
             {
@@ -364,6 +479,8 @@ internal sealed class OutfitDynamics
                 target += outward.normalized * (.62f * compression);
             }
             float omega = driven ? 39 : p.frequency;
+            if (driven && hair)
+                omega = Mathf.Max(14f, 34f - 6f * Mathf.Max(0, j.depth - selected.depth));
             float damping = 2 * omega * (driven ? .87f : p.damping);
             for (int i = 0; i < steps; i++)
             {
@@ -372,6 +489,21 @@ internal sealed class OutfitDynamics
             }
             var t = j.bone;
             var pivot = t.position;
+            if (hair) j.offset = Vector3.ClampMagnitude(j.offset, p.travel * scale);
+            if ((raiden || longHair || tide) && p.group == Group.Mane)
+            {
+                // The rigid panels extend far beyond the torso capsules. Keep
+                // the braid behind their sloping edge during a rapid reversal
+                // while leaving lateral and outward travel unrestricted.
+                var front = tide ? -root.forward : root.forward;
+                float clearance = Mathf.Max(0, Vector3.Dot(root.position - j.rest, front));
+                float inward = Vector3.Dot(j.offset, front) - (longHair ? .12f : .24f) * clearance;
+                if (inward > 0)
+                {
+                    j.offset -= front * inward;
+                    j.velocity -= front * Mathf.Max(0, Vector3.Dot(j.velocity, front));
+                }
+            }
             var baseArm = t.TransformPoint(j.tip) - pivot;
             // Narrow fabric bands may shift a few millimetres at their socket.
             // The armature and segment lengths are never scaled.
@@ -387,6 +519,8 @@ internal sealed class OutfitDynamics
                 direction = Vector3.RotateTowards(baseArm, direction.normalized * length, p.cone, 0);
                 var tip = start + direction;
                 var safe = Separate(tip, j.rest, scale);
+                if (raiden && p.group == Group.Lock && j.side < 0)
+                    safe = ClearChest(safe, scale);
                 if ((safe - tip).sqrMagnitude < 1e-10f) break;
                 direction = safe - start;
             }

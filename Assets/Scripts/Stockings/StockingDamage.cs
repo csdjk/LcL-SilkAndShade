@@ -40,7 +40,7 @@ public sealed class StockingDamage : IDisposable
         hemGrip = grip;
     }
 
-    float LocalTop(float side, float u) => Style.HemHeight(side, hemOffsets) + HosieryStyle.GripOffset(side, u, hemGrip);
+    float LocalTop(float side, float u) => Style.LocalHem(side, u, hemOffsets, hemGrip);
 
     static Vector4 AtHeight(Vector4 p, float y)
     {

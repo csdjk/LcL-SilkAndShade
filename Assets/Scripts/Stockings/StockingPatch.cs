@@ -145,7 +145,6 @@ public sealed class StockingPatch : IDisposable
     public bool Held { get; private set; }
 
     bool rupturing;
-    public bool Pinched => Held || (rupturing && elapsed < .085f);
     public float RuptureAge => rupturing ? elapsed : 1f;
     public float Tension { get; private set; }
     public Vector3 Anchor => surface.Space.TransformPoint(surface.Point(hit.triangle, hit.bary, surface.body.positions));
@@ -163,7 +162,8 @@ public sealed class StockingPatch : IDisposable
         islandForSample = new int[surface.grid.weld.Length];
         islands = new List<Island>(weld.Length + weld.Length / 8);
         this.damage = damage;
-        var bones = surface.body.renderer.bones;
+        var rig = surface.original ?? surface;
+        var bones = rig.body.renderer.bones;
         for (int i = 0; i < bones.Length; i++)
         {
             var t = bones[i];
@@ -178,9 +178,14 @@ public sealed class StockingPatch : IDisposable
                 segment = t.name.EndsWith(" Thigh") ? 0 : t.name.EndsWith(" Calf") ? 1 : t.name.EndsWith(" Foot") ? 2 : -1;
                 side = t.name.Contains(" R ") ? 1 : 0;
             }
+            if (rig.Tide && (t.name.StartsWith("Bip001L") || t.name.StartsWith("Bip001R")))
+            {
+                segment = t.name.EndsWith("Thigh") ? 0 : t.name.EndsWith("Calf") ? 1 : t.name.EndsWith("Foot") ? 2 : -1;
+                side = t.name[6] == 'L' ? 1 : 0;
+            }
             if (segment < 0) continue;
             legs[side, segment] = t;
-            jointHeight[side, segment] = surface.poses[i].inverse.MultiplyPoint3x4(Vector3.zero).y;
+            jointHeight[side, segment] = rig.poses[i].inverse.m13 * (rig.Tide ? rig.tideScale : 1f);
         }
 
         patch = new GameObject("Stocking fold")
@@ -190,7 +195,9 @@ public sealed class StockingPatch : IDisposable
         patch.transform.SetParent(surface.Space, false);
         mesh.MarkDynamic();
         patch.AddComponent<MeshFilter>().sharedMesh = mesh;
-        material = new Material(surface.body.renderer.sharedMaterials[surface.materialIndex]);
+        material = surface.Tide ? new Material(Resources.Load<Shader>("Tide/LiftedFabric"))
+            : new Material(surface.body.renderer.sharedMaterials[surface.materialIndex]);
+        if (surface.fitted != null) material.SetFloat("_FittedHose",0);
         material.SetShaderPassEnabled("ToonOutlineLit", false);
         material.SetFloat("_CullMode", 0);
         material.SetFloat("_FabricBlend", (float)BlendMode.OneMinusSrcAlpha);
@@ -231,18 +238,6 @@ public sealed class StockingPatch : IDisposable
         int a = height > jointHeight[leg, 1] ? 0 : 1;
         float t = (height - jointHeight[leg, a]) / (jointHeight[leg, a + 1] - jointHeight[leg, a]);
         return Vector3.LerpUnclamped(legs[leg, a].position, legs[leg, a + 1].position, t);
-    }
-
-    // Compare the two leg axes at the picked height in camera space. This
-    // survives panning, zooming, turning around and the idle weight shift.
-    public float ScreenSeparation(Camera camera, StockingSurface.Hit contact)
-    {
-        int side=contact.bind.w>0 ? 1 : 0;
-        int segment=contact.bind.y>.49f ? 0 : 1;
-        Vector3 a=legs[side,segment].position, b=legs[side,segment+1].position;
-        float t=Mathf.Clamp01(Vector3.Dot(contact.world-a,b-a)/(b-a).sqrMagnitude);
-        Vector3 other=Vector3.Lerp(legs[1-side,segment].position,legs[1-side,segment+1].position,t);
-        return camera.WorldToScreenPoint(Vector3.Lerp(a,b,t)).x-camera.WorldToScreenPoint(other).x;
     }
 
     public void Sync(float value, Vector2 offsets = default)
@@ -287,7 +282,7 @@ public sealed class StockingPatch : IDisposable
             state.SetFloat("_HoseTop", style.Top);
             state.SetVector(HemGripProperty, hemGrip);
             state.SetVector(HemProperty, new Vector4(hemOffsets.x, hemOffsets.y, 0, 0));
-            state.SetVector("_HosePressure", new Vector4(style.Rise, style.Compression, 0, 0));
+            state.SetVector("_HosePressure", new Vector4(style.Rise, style.Compression, style.fittedCuff ? 1 : 0, surface.Tide ? 1 : 0));
             state.SetTexture("_HosePattern", style.weave ? style.weave : Texture2D.whiteTexture);
         }
 
@@ -307,11 +302,33 @@ public sealed class StockingPatch : IDisposable
         renderer.SetPropertyBlock(state);
     }
 
+    internal void SetTidePose(float knee, Vector2 bend)
+    {
+        state.SetFloat("_TideKneeHeight", knee);
+        state.SetVector("_TideKnitMotion", new Vector4(0, 0, bend.x, bend.y));
+        state.SetFloat("_TideInteractive", 1);
+        ApplyBody();
+        if (Active) ApplyPatch();
+    }
+
+    // Keep ToonBody's skin shading on legs with stockings painted into the base
+    // texture. Sync restores the selected preset and its damage on rewear.
+    internal void ShowBareLegs()
+    {
+        state.SetFloat("_HoseTop", 1);
+        state.SetVector("_Hose", new Vector4((int)KnitPattern.Plain, 0, 0, 1));
+        state.SetVector("_HosePressure", Vector4.zero);
+        state.SetVector(HemProperty, Vector4.zero);
+        state.SetVector(HemGripProperty, Vector4.zero);
+        state.SetFloat("_KnitEnabled", 0);
+        ApplyBody();
+    }
+
     public void ApplyBody()
     {
         state.SetVector("_KnitPull", new Vector4(radius, lift, Tension, 0));
         surface.body.SetReliefPalette(state);
-        surface.body.renderer.SetPropertyBlock(state);
+        surface.ApplyFabricBlock(state);
     }
 
     void Reserve(int candidates)
@@ -388,6 +405,14 @@ public sealed class StockingPatch : IDisposable
         hit = contact;
         radius = Mathf.Lerp(.066f, StockingGrid.MaxRadius, Mathf.InverseLerp(.10f, .69f, hit.bind.y));
         limit = radius * 1.34f * damage.Style.elasticity;
+        // On the sole the opposite side of the pocket is only millimetres
+        // away. Narrow the footprint, keeping the yarn's breaking extension.
+        if (surface.fitted != null && hit.bind.y < .136f)
+            radius = Mathf.Lerp(.041f, radius, Mathf.InverseLerp(.045f,.136f,hit.bind.y));
+        // Tide uses a separate knit bridge over the toes. Keep a pinch on
+        // the instep local instead of lifting the bridge and ankle together.
+        if (surface.Tide && hit.bind.y < .15f)
+            radius = Mathf.Lerp(.028f, radius, Mathf.SmoothStep(0, 1, (hit.bind.y - .06f) / .09f));
         count = edgeCount = 0;
         foreach (int key in usedWelds) weld[key] = 0;
         usedWelds.Clear();
@@ -479,6 +504,8 @@ public sealed class StockingPatch : IDisposable
                     float d = Mathf.Max(finger, Mathf.Sqrt(across * across + along * along));
                     float facing = Vector2.Dot(gripRadial, radial.normalized);
                     float sideWeight = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.02f, .55f, facing));
+                    if (surface.fitted != null && p.y > .7f)
+                        sideWeight *= surface.fitted.PullFreedom(p.y);
                     float influence = (1 - Mathf.SmoothStep(0, 1, Mathf.Clamp01(d))) * sideWeight;
                     firstEdge[index] = -1;
                     // A rounded contact pad spreads the load over several courses.
@@ -1228,9 +1255,9 @@ public sealed class StockingPatch : IDisposable
 
     public void Dispose()
     {
-        surface.body.DisposeRelief();
+        (surface.original ?? surface).body.DisposeRelief();
         if (surface.body.renderer)
-            surface.body.renderer.SetPropertyBlock(null);
+            surface.ApplyFabricBlock(null);
         if (patch)
             UnityEngine.Object.Destroy(patch);
         UnityEngine.Object.Destroy(material);

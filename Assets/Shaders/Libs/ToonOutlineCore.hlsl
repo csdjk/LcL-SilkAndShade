@@ -23,6 +23,15 @@ struct Varyings
     float3 normalWS : TEXCOORD1;
 };
 
+// The joined thigh has very narrow triangles. Expanding their front-facing
+// edges can flip the winding and leave ink dots inside the silhouette.
+float LegOutlineScale(Attributes input)
+{
+    float3 view = GetWorldSpaceNormalizeViewDir(TransformObjectToWorld(input.positionOS.xyz));
+    float facing = dot(TransformObjectToWorldNormal(input.normalOS), view);
+    return 1 - smoothstep(.08, .35, facing);
+}
+
 // #pragma enable_d3d11_debug_symbols
 Varyings ToonOutlineVertex(Attributes input)
 {
@@ -64,8 +73,15 @@ Varyings ToonOutlineVertex(Attributes input)
         float3 normal = (_OutlineType == 1.0) ? input.normalOS.xyz : input.tangentOS.xyz;
         float3 normalWS = mul((float3x3)unity_ObjectToWorld, normal);
         float3 normalVS = mul((float3x3)unity_MatrixV, normalWS);
+        #ifdef TOON_SOLID_OUTLINE
+        // A nearly head-on normal has no stable screen direction. Taper
+        // the extrusion there so small triangles cannot turn inside out.
+        float projectedSq = dot(normalVS.xy, normalVS.xy);
+        normalVS.xy *= rsqrt(max(projectedSq, .0625 * max(dot(normalVS, normalVS), 1e-6)));
+        #else
         normalVS.z = 0.01;
         normalVS = normalize(normalVS);
+        #endif
 
         // cot( 0.5*45° ) = 2.414
         // unity_CameraProjection[1].y = cot( 0.5 * FOV )
@@ -103,8 +119,9 @@ Varyings ToonOutlineVertex(Attributes input)
 
 half4 ToonOutlineFragment(Varyings input) : SV_Target
 {
+    float3 finalColor = input.color.rgb;
+    #ifndef TOON_SOLID_OUTLINE
     float2 uv = input.uv;
-    float4 color = input.color;
 
     // 透明度处理
     float mainTexAlpha = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, uv).a;
@@ -115,7 +132,6 @@ half4 ToonOutlineFragment(Varyings input) : SV_Target
     }
 
     // 材质颜色
-    float3 finalColor = color.rgb;
     if (_UseMaterial2 != 0.0 || _UseMaterial3 != 0.0 || _UseMaterial4 != 0.0 || _UseMaterial5 != 0.0)
     {
         float lightMapAlpha = SAMPLE_TEXTURE2D(_LightMapTex, sampler_LightMapTex, uv).a;
@@ -136,6 +152,7 @@ half4 ToonOutlineFragment(Varyings input) : SV_Target
         finalColor = isMaterial.z ? color4 : finalColor;
         finalColor = isMaterial.w ? color5 : finalColor;
     }
+    #endif
 
     // 环境光处理
     float3 ambientColor = finalColor * _ES_CharacterAmbientBrightness;

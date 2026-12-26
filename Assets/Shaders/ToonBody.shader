@@ -2,7 +2,11 @@ Shader "LcL/ToonBody"
 {
     Properties
     {
-        [HideInInspector] _WardrobePart ("Authored atlas (body, dress, hair)", Float) = 0
+        [HideInInspector] _WardrobePart ("Authored atlas (body, dress, hair, painted leg, hair with legs)", Float) = 0
+        [HideInInspector] _WardrobeFill ("Shadow fill RGB, daylight warmth A", Vector) = (0,0,0,1)
+        [HideInInspector] _SandalFocus ("Sandal pointer", Vector) = (0,0,0,0)
+        [HideInInspector] _FittedHose ("Closed stocking", Float) = 0
+        [HideInInspector] _JoinedSkinTop ("Top of fitted thigh skin", Float) = 0
         [HideInInspector] _FabricSource ("Fabric source", Float) = 1
         [HideInInspector] _FabricBlend ("Fabric destination", Float) = 0
         [Enum(UnityEngine.Rendering.CullMode)]_CullMode ("CullMode", float) = 2
@@ -138,9 +142,18 @@ Shader "LcL/ToonBody"
 
         float3 HoseHemDisplacement(float4 rest, float3 normalOS)
         {
-            if (_Hose.x != 6 || _KnitPull.w > .5) return 0;
+            if (!HoseHasCuff() || _KnitPull.w > .5) return 0;
             float offset = HoseHemOffset(rest.w);
-            return normalOS * HoseHemShell(rest, _HoseTop + offset, smoothstep(0,.24,-offset));
+            float rise = HoseHemShell(rest, _HoseTop + offset, smoothstep(0,.24,-offset));
+            float3 displacement = normalOS * rise;
+            // When a fold lifts the two independently skinned edges, cover the
+            // subpixel gap along the surface. The resting seam stays welded.
+            if (_FittedHose > .5)
+            {
+                float overlap = clamp(.16 * rise, 0, .00008) * smoothstep(.738,.75,rest.y);
+                displacement += (float3(0,1,0) + normalOS * .5) * overlap;
+            }
+            return displacement;
         }
 
         float PressureHeight(float field)
@@ -159,7 +172,7 @@ Shader "LcL/ToonBody"
             if (_KnitBreak.x < .34)
             {
                 float2 anchor = HoseChart(_KnitAnchor);
-                float hem = _HoseTop + HoseHemOffset(_KnitAnchor.w) + _HoseHemGrip.z*HoseHemArc(anchor.x,_KnitAnchor.w);
+                float hem = _KnitAnchor.y + HoseHemDepth(_KnitAnchor,anchor.x);
                 float origin = HoseMaterialHeight(anchor.y,_HoseTop,hem);
                 float delay = .03 + .13*saturate(abs(materialY-origin)/max(_KnitBreak.y,.001));
                 float before = _KnitBreak.z*PressureHeight(SAMPLE_TEXTURE2D_LOD(_KnitPrevious,sampler_KnitPrevious,uv,0).a);
@@ -175,14 +188,15 @@ Shader "LcL/ToonBody"
             // of support once. Animation only needs the current leg matrices.
             float4 data = SAMPLE_TEXTURE2D_LOD(_KnitRecovery,sampler_KnitRecovery,uv,0);
             float height = lerp(data.x, data.y, smoothstep(data.z, data.z + .17, _KnitBreak.x));
-            if (_Hose.x == 6)
+            if (HoseHasCuff())
             {
                 float ring = _HoseTop + HoseHemOffset(rest.w);
-                if (ring < 0 || rest.y > ring+abs(_HoseHemGrip.z)+.001) return 0;
-                if (rest.y >= min(_HoseTop,ring)-.121-abs(_HoseHemGrip.z))
+                float movement = abs(_HoseHemGrip.z) + .0065*_HosePressure.z;
+                if (ring < 0 || rest.y > ring+movement+.001) return 0;
+                if (rest.y >= min(_HoseTop,ring)-.121-movement)
                 {
                     float u = HoseChart(rest).x;
-                    float hem = ring + _HoseHemGrip.z*HoseHemArc(u,rest.w);
+                    float hem = HoseLocalHem(ring,rest.w,u,HoseHemArc(u,rest.w));
                     if (rest.y > hem) return 0;
                     float m = HoseMaterialHeight(rest.y,_HoseTop,hem);
                     if (m != rest.y)
@@ -216,7 +230,6 @@ Shader "LcL/ToonBody"
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
-            #include "Assets/Shaders/Libs/WardrobeRain.hlsl"
 
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS_CASCADE
@@ -256,6 +269,10 @@ Shader "LcL/ToonBody"
 
             CBUFFER_START(UnityPerMaterial)
                 float _WardrobePart;
+                float _JoinedSkinTop;
+                float4 _WardrobeFill;
+                float4 _SandalFocus;
+                float4 _MTSpecularRamp_TexelSize;
                 float4 _ElementRimColor;
                 float4 _HitColor;
                 float3 _Color;
@@ -322,17 +339,8 @@ Shader "LcL/ToonBody"
             float4 mhy_AvatarLightDir;
             float4 mhy_CharacterOverrideLightDir;
             float4 mhy_CharacterOverrideLightDirInShadow;
-            float4 mhy_CharacterPointLightColor;
-
-            float3 _ES_CharacterAmbientLightColor;
-            float _ES_CharacterAmbientBrightness;
-            float3 _ES_CharacterMainLightColor;
-            float _ES_CharacterAmbientLightOn;
-            float _ES_CharacterAmbientLightRatio;
-            float _ES_CharacterColorTone;
-            float _ES_CharacterMainLightBrightness;
-            float _ES_CharacterMainLightRatio;
-            float _ES_CharacterPointLightWholeIntensity;
+            #include "Assets/Shaders/Libs/ToonBodyLighting.hlsl"
+            #include "Assets/Shaders/Libs/WardrobeRain.hlsl"
 
             TEXTURE2D(_MainTex);
             SAMPLER(sampler_MainTex);
@@ -344,6 +352,7 @@ Shader "LcL/ToonBody"
             SAMPLER(sampler_MTSpecularRamp);
             TEXTURE2D(_PackedShadowRampTex);
             SAMPLER(sampler_PackedShadowRampTex);
+            #include "Assets/Shaders/Libs/YaeSkin.hlsl"
 
             // The body atlas separates pale embroidery from the darker dyed fabric.
             // The height profile is fitted to Keqing's object-space mesh.
@@ -384,52 +393,8 @@ Shader "LcL/ToonBody"
                 highlight = reflection * _SpecMulti3 * _SpecularColor * _ES_CharacterMainLightBrightness;
             }
 
-            half HoseLaceMotif(half pattern, float2 material, float aa)
-            {
-                float depth = _HoseTop-material.y;
-                float scallop = .004*cos(material.x*75.3982);
-                pattern *= 1-smoothstep(.050+scallop,.056+scallop,depth);
-                pattern = max(pattern,1-smoothstep(.0006,.0016+aa,abs(depth-.055-scallop)));
-                pattern = max(pattern,1-smoothstep(.006-aa,.006+aa,depth));
-                return max(pattern,1-smoothstep(.0015-aa,.0015+aa,abs(depth-.063)));
-            }
-
-            // Every variant uses the material chart, so its cuff and pattern
-            // travel and gather with the same yarn as the existing lace stocking.
-            half HoseThighMotif(half pattern, float2 material, float2 footprint)
-            {
-                float aa = max(footprint.y, .00035);
-                if (_HoseDesign < .5) return HoseLaceMotif(pattern, material, aa);
-                float depth = _HoseTop - material.y;
-                half cuff = 1 - smoothstep(.024-aa, .024+aa, depth);
-                half piping = 1 - smoothstep(.0008, .0016+aa, abs(depth-.032));
-                if (_HoseDesign < 1.5) return max(cuff, .72*piping);
-
-                if (_HoseDesign < 2.5)
-                {
-                    // Fine ribs stay quiet at distance; the two woven cuff lines
-                    // carry the contrast against the pearl-white ground.
-                    float ribAA = max(footprint.x*40, .005);
-                    float ribDistance = abs(frac(material.x*40+.5)-.5);
-                    half rib = 1-smoothstep(.16-ribAA, .16+ribAA, ribDistance);
-                    rib = lerp(rib, .32, smoothstep(.15, .6, ribAA));
-                    half stripes = max(
-                        1-smoothstep(.002-aa, .002+aa, abs(depth-.010)),
-                        1-smoothstep(.002-aa, .002+aa, abs(depth-.026)));
-                    half welt = .12*(1-smoothstep(.035-aa, .035+aa, depth));
-                    return max(.09*rib, max(stripes, welt));
-                }
-                if (_HoseDesign < 3.5) return max(cuff, .62*piping);
-                if (_HoseDesign < 4.5) return max(cuff, max(.60*piping, .66*pattern));
-
-                float2 cell = material*float2(14, 34);
-                cell.x += .5*fmod(floor(cell.y), 2);
-                float2 delta = frac(cell)-.5;
-                float dotAA = max(max(footprint.x*14, footprint.y*34), .006);
-                half dots = 1-smoothstep(.105-dotAA, .105+dotAA, length(delta));
-                dots *= 1-smoothstep(.22, .65, dotAA);
-                return max(cuff, max(.64*piping, .85*dots));
-            }
+            #include "Assets/Shaders/Libs/HosieryMotif.hlsl"
+            #include "Assets/Shaders/Libs/StockingThreads.hlsl"
 
             // Average only pressure over a small, fixed material footprint.
             // Differencing adjacent screen pixels magnifies 8-bit atlas steps on zoom.
@@ -450,9 +415,20 @@ Shader "LcL/ToonBody"
                 float2 chart = skinChart;
                 // Bend the knit over the instep. The angular leg projection
                 // alone collapses the courses on the flat top of the toes.
-                float foot = _WardrobePart == 1 ? 1-smoothstep(.055,.122,rest.y) : 0;
+                float foot = (_WardrobePart == 1 || _WardrobePart == 4) ? 1-smoothstep(.055,.122,rest.y) : 0;
                 float toe = foot*smoothstep(.042,.086,rest.z);
                 float instep = foot*smoothstep(.0,.047,rest.z);
+                half footStretch = 0, sole = 0;
+                if (_FittedHose > .5)
+                {
+                    // The closed knit already turns around the heel. Its
+                    // negative radial Z is the sole, even when the foot points.
+                    sole = 1-smoothstep(-.016,.009,rest.z+.013-.05*rest.y);
+                    half arch = 1-smoothstep(.055,.145,rest.y);
+                    half tips = 1-smoothstep(.014,.052,rest.y);
+                    footStretch = arch*(.49+.33*sole)+.18*tips;
+                    foot=toe=instep=0;
+                }
                 float2 weaveOffset = float2(instep*(.5+3.8*(rest.x-sign(rest.w)*.035)-chart.x),
                                             -instep*max(0,rest.z-.016));
                 skinChart += weaveOffset;
@@ -460,10 +436,10 @@ Shader "LcL/ToonBody"
                 skinDx.x -= round(skinDx.x);
                 skinDy.x -= round(skinDy.x);
                 float hemHeight = _HoseTop, hem = 0, hemAA = 0, gripArc = 0, gather = 0, overlap = 0;
-                if (_Hose.x == 6)
+                if (HoseHasCuff())
                 {
                     gripArc = HoseHemArc(chart.x,rest.w);
-                    hemHeight += HoseHemOffset(rest.w) + _HoseHemGrip.z * gripArc;
+                    hemHeight = HoseLocalHem(hemHeight+HoseHemOffset(rest.w),rest.w,chart.x,gripArc);
                     hem = hemHeight - rest.y;
                     hemAA = max(fwidth(hem),.00035);
                     gather = smoothstep(0,.24,-HoseHemOffset(rest.w));
@@ -480,45 +456,26 @@ Shader "LcL/ToonBody"
                 if (_KnitEnabled > .5)
                     damage = KnitDamage(rest,chart,dxUV,dyUV,hemHeight,overlap,foldLayers);
                 // Damage and contact use the original picking coordinates.
-                float2 repeat = float2(6,15);
-                half4 skinFiber = SAMPLE_TEXTURE2D_GRAD(_FiberTile,sampler_FiberTile,skinChart*repeat,skinDx*repeat,skinDy*repeat);
+                half4 skinFiber = HoseFiberTile(skinChart,skinDx,skinDy);
                 half4 fiber = skinFiber;
                 UNITY_BRANCH
-                if (_Hose.x == 6 && hem >= -hemAA && abs(chart.y-rest.y) > .00001)
-                    fiber = SAMPLE_TEXTURE2D_GRAD(_FiberTile,sampler_FiberTile,chart*repeat,dxUV*repeat,dyUV*repeat);
+                if (HoseHasCuff() && hem >= -hemAA && abs(chart.y-rest.y) > .00001)
+                    fiber = HoseFiberTile(chart,dxUV,dyUV);
                 UNITY_BRANCH
                 if (foldLayers.x > .001)
-                {
-                    half4 innerFiber = SAMPLE_TEXTURE2D_GRAD(_FiberTile,sampler_FiberTile,innerChart*repeat,innerDx*repeat,innerDy*repeat);
-                    fiber = lerp(fiber,innerFiber,foldLayers.x);
-                }
-                half grain = fiber.a-.5;
-                half stitch = (fiber.r-.42)*.74+(fiber.g-.5)*.27+grain*.52;
-                // Fade out before the finer loops fall below two screen pixels.
-                // Use the continuous chart derivatives, including across the rear seam.
+                    fiber = lerp(fiber,HoseFiberTile(innerChart,innerDx,innerDy),foldLayers.x);
                 float2 weaveDx = instep > 0 ? skinDx : dxUV;
                 float2 weaveDy = instep > 0 ? skinDy : dyUV;
-                float2 footprint = max(abs(weaveDx),abs(weaveDy)) * repeat * float2(38,46);
-                half detail = 1-smoothstep(.105,.265,max(footprint.x,footprint.y));
-                half filament = 0, pores = 0;
-                half missing = damage.r;
-                UNITY_BRANCH
-                if (detail > 0)
+                HoseWeave weave = HoseThreads(fiber,chart+weaveOffset,weaveDx,weaveDy,foldLayers.x);
+                half stitch = weave.stitch;
+                half pores = 0, missing = damage.r;
+                UNITY_BRANCH if (weave.detail > 0)
                 {
-                    // A second scale of the mipmapped stitch tile follows the cloth.
-                    // Only the unpatterned grain channel stays on the underlying skin.
-                    const float2 fineScale = float2(12,27);
-                    half4 fine = SAMPLE_TEXTURE2D_GRAD(_FiberTile,sampler_FiberTile,
-                        (chart+weaveOffset)*fineScale, weaveDx*fineScale, weaveDy*fineScale);
-                    half weave = detail * (1-foldLayers.x);
-                    filament = weave * (fine.g-.5);
-                    stitch += weave * (.40*(fine.r-.42) + .18*(fine.g-.5) + .28*(fiber.r-.42));
-                    // Tighten the optical edge only. Keep pressure, clipping and
-                    // the partially unravelled runs independent of magnification.
-                    half rimWeight = weave * saturate(2*damage.g) * saturate(1-damage.b);
-                    missing = lerp(missing, smoothstep(.17,.83,missing-.10*(fine.r-.42)), rimWeight);
+                    // Keep the tear's silhouette independent from skin relief.
+                    half rimWeight = weave.detail*(1-foldLayers.x)*saturate(2*damage.g)*saturate(1-damage.b);
+                    missing = lerp(missing, smoothstep(.17,.83,missing-.10*weave.fine), rimWeight);
                     const float2 grainScale = float2(2,5);
-                    pores = detail * (SAMPLE_TEXTURE2D_GRAD(_FiberTile,sampler_FiberTile,
+                    pores = weave.detail * (SAMPLE_TEXTURE2D_GRAD(_FiberTile,sampler_FiberTile,
                         skinChart*grainScale, skinDx*grainScale, skinDy*grainScale).a-.5);
                 }
                 bool lifted = _KnitPull.w > .5;
@@ -544,7 +501,7 @@ Shader "LcL/ToonBody"
                     float2 pixel = max(abs(dxUV),abs(dyUV))/stepUV;
                     float closeUp = 1-smoothstep(.65,1.2,max(pixel.x,pixel.y));
                     // Keep the original footprint for distant pixels and the welt cut-off.
-                    if (_Hose.x == 6) closeUp *= smoothstep(.001,.003,hem);
+                    if (HoseHasCuff()) closeUp *= smoothstep(.001,.003,hem);
                     UNITY_BRANCH
                     if (damage.a > .10 && closeUp > 0)
                     {
@@ -564,9 +521,10 @@ Shader "LcL/ToonBody"
                     N = normalize(N-slope*lerp(.36,1.03,damage.r));
                 }
                 half skinContact = 0, weltFace = 0, weltUnderside = 0;
-                if (_Hose.x == 6)
+                half foldDensity = .92;
+                if (HoseHasCuff())
                 {
-                    float relief = HoseHemRelief(hem,rest.y,gather,gripArc) + HoseRollRelief(rest.y,_HoseTop,hemHeight);
+                    float relief = HoseCuffProfile(rest.y,hemHeight,gather,gripArc,chart.x,rest.w);
                     // Shade the displaced profile once through its surface normal.
                     // Extra shoulder highlights or dark bands would harden soft skin.
                     float3 dx = ddx(input.positionWS), dy = ddy(input.positionWS);
@@ -584,8 +542,19 @@ Shader "LcL/ToonBody"
                     float castReach = max(0,lightDepth)*(.0014+.0008*gather+.0008*taut);
                     skinContact = HoseHemBell(hem+.0005,.0017+.5*hemAA) * (.28+.08*gather+.10*taut);
                     skinContact += .20*max(0,lightDepth)*HoseHemBell(hem+.0007+.5*castReach,.0012+castReach+.5*hemAA);
-                    weltFace = HoseHemBell(hem-.011,.009+hemAA);
-                    weltUnderside = HoseHemBell(hem-.023,.007+hemAA);
+                    if (_HosePressure.z > .5)
+                    {
+                        // Keep the underlying layer visible between creases.
+                        // Stretched courses lose density beneath the fingers.
+                        half ridge = saturate(relief*535);
+                        weltFace = .48*HoseHemBell(hem-.005,.005+hemAA);
+                        foldDensity = (.075+.43*ridge+.24*weltFace)*(1-.64*taut);
+                    }
+                    else
+                    {
+                        weltFace = HoseHemBell(hem-.011,.009+hemAA);
+                        weltUnderside = HoseHemBell(hem-.023,.007+hemAA);
+                    }
                 }
                 half nv = saturate(abs(dot(N,V)));
                 half nl = dot(N,L);
@@ -612,6 +581,9 @@ Shader "LcL/ToonBody"
                 half3 skinLight = irradiance + half3(.085,.033,.025)*terminator*_ES_CharacterMainLightBrightness;
                 half volume = smoothstep(.04,.98,nv*.55+lerp(2*sky-1,nl,day-backLight)*.45-.015);
                 half3 flesh = skin*skinLight*occlusion*lerp(half3(.48,.42,.56),1,volume);
+                // A little warm fill beneath stretched yarn keeps the shadow
+                // on the sole in the same colour family as the exposed skin.
+                flesh += skin * half3(.105,.095,.085)*footStretch*(1-volume)*occlusion*_ES_CharacterMainLightBrightness;
                 flesh *= 1+.062*calf*shin-.055*ankle-.034*inner;
                 float3 H = SafeNormalize(V+L);
                 half nh = saturate(dot(N,H));
@@ -628,31 +600,36 @@ Shader "LcL/ToonBody"
                 half crease = lifted ? input.leg.w : 0;
                 half yarnMass = (1-strain*(.68+.14*strain))*(1+.34*crease);
                 yarnMass *= 1 + strain * (.18*(fiber.b-.5)+.16*(fiber.g-.5));
+                // Change the amount of yarn, including net strands. Keep
+                // pattern coverage, dye and the extra layers of a roll intact.
+                yarnMass *= 1-.36*footStretch;
                 half motif = 0;
+                half4 patternSample = 0;
                 half covered = 1, foldLight = 0;
-                if (_Hose.x >= 3)
+                if (HoseHasCuff())
                 {
-                    float2 scale = _Hose.x == 5 ? float2(24,64) : float2(6,14);
-                    float2 patternUV = (chart + weaveOffset) * scale;
                     float aa = hemAA;
-                    float2 patternDx = weaveDx*scale;
-                    float2 patternDy = weaveDy*scale;
-                    if (_Hose.x == 6)
+                    covered = smoothstep(-aa,aa,hem);
+                    if (_HosePressure.z < .5)
                     {
-                        covered = smoothstep(-aa,aa,hem);
-                        // Chart height belongs to the yarn. The motif, hole and
-                        // underlayer all move with that same compressed material.
                         float load = gripArc * _HoseHemGrip.w;
                         float ridge = HoseHemBell(hem-.011,.010+aa);
                         float valley = HoseHemBell(hem-.024,.009+aa);
                         foldLight = (.035+.14*gather+.07*load)*ridge - (.025+.16*gather+.10*load)*valley;
-                        // Keep the lower roll readable as its width and mass grow.
-                        // This crease follows the same normalized valley as the shell.
                         float rollTravel = max(0,_HoseTop-hemHeight);
                         float rollQ = hem/HoseFoldWidth(rollTravel);
                         foldLight -= .07*smoothstep(.006,.155,rollTravel)*HoseHemBell(rollQ-.47,.13);
                     }
-                    motif = SAMPLE_TEXTURE2D_GRAD(_HosePattern,sampler_HosePattern,patternUV,patternDx,patternDy).r;
+                }
+                if (_Hose.x >= 3)
+                {
+                    float2 scale = _Hose.x == 5 ? HoseNetRepeat : HosePatternRepeat;
+                    float2 patternUV = (chart + weaveOffset) * scale;
+                    float aa = hemAA;
+                    float2 patternDx = weaveDx*scale;
+                    float2 patternDy = weaveDy*scale;
+                    patternSample = SAMPLE_TEXTURE2D_GRAD(_HosePattern,sampler_HosePattern,patternUV,patternDx,patternDy);
+                    motif = patternSample.r;
                     if (_Hose.x == 6)
                     {
                         aa = max(abs(dxUV.y)+abs(dyUV.y),.00035);
@@ -670,20 +647,28 @@ Shader "LcL/ToonBody"
                 if (_Hose.x == 2) dye = lerp(dye,_HoseTrim.rgb,smoothstep(.12,.76,rest.y));
                 if (_Hose.x == 6 && _HoseDesign == 3)
                     dye = lerp(dye,_HoseTrim.rgb,.78*smoothstep(.14,.64,lerp(chart.y,innerChart.y,foldLayers.x)));
-                if (_Hose.x < .5) motif = smoothstep(.18,.33,albedo.r)*(1-smoothstep(.78,.812,rest.y));
+                if (_Hose.x < .5)
+                {
+                    if (_HosePressure.z > .5) motif = HoseStarMotif(chart,abs(dxUV)+abs(dyUV));
+                    else if (_JoinedSkinTop == 0) motif = smoothstep(.18,.33,albedo.r)*(1-smoothstep(.78,.812,rest.y));
+                }
                 bool net = _Hose.x == 5;
-                half decoration = net ? 0 : motif;
+                // The circular courses close into a line at the toe seam.
+                // Finish the pattern on sheer yarn before its UVs converge.
+                half patternWeight = _FittedHose > .5 ? smoothstep(.004,.012,rest.y) : 1;
+                half decoration = net ? 0 : motif*patternWeight;
                 dye = lerp(dye,_HoseTrim.rgb,decoration);
 
                 // A curved layer presents more overlapping filaments near the silhouette.
                 // A raised fold is seen through both sides of the weave.
                 // Limit edge darkening as the turned layer becomes tangent.
                 half pathFloor = lifted ? .085 + .125*lift : .085;
+                pathFloor += .10*footStretch;
                 half path = rsqrt(pathFloor + (1-pathFloor)*nv*nv);
                 half denier = _Hose.y;
-                half depth = denier*(.81+.85*denier);
+                half depth = HoseThreadDepth(denier);
                 if (_Hose.x < .5) depth *= 1.46;
-                depth *= 1+.15*ankle+.09*foot+.17*toe-.105*knee*front-.055*thigh+.04*knit+(.25+.45*strain)*stitch+.10*(fiber.b-.5);
+                depth *= 1+.15*ankle+.09*foot+.17*toe-.105*knee*front-.055*thigh+.04*knit+(.25+.45*strain)*stitch+.10*weave.grain;
                 depth = lerp(depth,_Hose.x < .5 ? 1.45 : 2.65,decoration);
                 half rim = damage.g*(1-damage.r);
                 // A wider footprint estimates the neighbouring intact yarn that
@@ -699,12 +684,12 @@ Shader "LcL/ToonBody"
                     lipShadow = damage.r*(1-SAMPLE_TEXTURE2D_LOD(_KnitDamage,sampler_KnitDamage,shadowUV,2.55).r);
                 }
                 // Surviving turns set thickness; an exposed backing keeps single-layer transmission.
-                depth *= (1+.92*foldLayers.y)*(1+.42*rim+.10*damage.b+.10*(1-overlap)*(1-smoothstep(.01,.13,abs(damage.a-.36))));
+                depth *= (1+foldDensity*foldLayers.y)*(1+.42*rim+.10*damage.b+.10*(1-overlap)*(1-smoothstep(.01,.13,abs(damage.a-.36))));
                 // Unravelling redistributes the yarn into thin and dense courses.
                 depth *= 1-saturate(.39*damage.a*(1-overlap)+.32*openAround)*(1-damage.r);
                 if (_Hose.x == 4) depth *= .86;
                 half opacity = (1-exp2(-depth*path*yarnMass))*covered;
-                if (net) opacity = motif*covered*(1-exp2(-4.5*path*yarnMass));
+                if (net) opacity = lerp(.62*opacity, motif*covered*(1-exp2(-7.5*path*yarnMass)), patternWeight);
                 half pale = smoothstep(.52,.78,min(dye.r,dye.g));
                 half3 yarn = dye*irradiance*occlusion*lerp(.44,.87,volume);
                 yarn += pale*half3(.11,.15,.21)*(.4+.6*nv)*irradiance;
@@ -717,11 +702,12 @@ Shader "LcL/ToonBody"
                 half sheen = _Hose.z;
                 // Fibres run along the leg. Broaden the half-vector response along
                 // the wale, keeping a narrower sweep around the circumference.
-                float3 axis = float3(0,1,0);
-                float3 across = SafeNormalize(cross(axis,N));
+                half2 slope = net ? HoseNetSlope(patternSample,patternWeight) : weave.slope;
+                float3 threadN = HoseThreadNormal(N,ddx(input.positionWS),ddy(input.positionWS),weaveDx,weaveDy,slope);
+                float3 across = SafeNormalize(cross(float3(0,1,0),threadN));
                 half side = dot(H,across);
-                half along = dot(H,cross(N,across));
-                half nap = exp2(-side*side*lerp(21,5,rough)-along*along*lerp(3.8,1.6,rough))*nh;
+                half along = dot(H,cross(threadN,across));
+                half nap = HoseNap(threadN,across,H,rough);
                 nap *= .79+.21*front+.10*shin*calf;
                 half grazingSheen = pow(saturate(1-nv),2.2)*smoothstep(.0,.27,nv);
                 half edge = 4*nv*(1-nv);
@@ -729,13 +715,19 @@ Shader "LcL/ToonBody"
                 silk += .12*fill*nv*nv+.11*backLight*grazingSheen;
                 half3 glintTint = lerp(half3(.86,.76,1),half3(1,.90,.87),day*.55);
                 half3 glint = glintTint;
-                glint *= silk*sheen*(1+.42*stitch+.09*knit+.34*filament)*occlusion*_ES_CharacterMainLightBrightness;
+                glint *= silk*sheen*(1+.42*stitch+.09*knit+.34*weave.filament)*occlusion*_ES_CharacterMainLightBrightness;
                 glint += half3(.017,.018,.032)*edge*(1-key)*(.45+.55*sheen);
                 // Dense elastic has a rounded woven face, so its broad reflection
                 // remains readable even where the lace mask is fully opaque.
                 glint += glintTint*(.06*weltFace*pow(nh,8)*(.25+.75*key))*sheen*occlusion*_ES_CharacterMainLightBrightness;
                 glint *= _SpecMulti3 * 1.92 * (1-.22*strain)*(1-.44*decoration*(1-.55*weltFace));
                 glint *= (1 + foldLight - .32*crease) * (1-.14*weltUnderside);
+                if (net)
+                {
+                    half3 strand = HoseNetYarn(threadN,V,L,H,patternSample.a,dye,sheen);
+                    yarn = lerp(yarn,strand*irradiance*occlusion,patternWeight);
+                    glint *= 1-patternWeight;
+                }
                 half contact = (.48*damage.g+.42*damage.r*(1-openAround)+.74*lipShadow)*_HosePressure.y*contactWeight;
                 // Warm transmission near compression, with a cooler reflected
                 // shoulder on the light-facing side of the exposed skin.
@@ -781,6 +773,24 @@ Shader "LcL/ToonBody"
                 alpha = lifted ? topAlpha : 1;
                 if (lifted) clip(alpha-.001);
                 diffuseOut = lerp(flesh,layerYarn,fabric);
+                // Premultiplied transmission from the skinned foot. As the
+                // yarn lifts off the skin, light scatters into the weave.
+                if (_FittedHose > .5)
+                {
+                    half pocket = (1-smoothstep(.017,.031,rest.y)) * (1-overlap);
+                    half bridge = smoothstep(.045,.81,input.surfaceData.x);
+                    half angle = smoothstep(.24,.82,nv) * (.30+.70*smoothstep(.001,.006,rest.y));
+                    half direct = angle * (1-bridge) * lerp(.79,.20,sole);
+                    half light = pocket * (1-fabric);
+                    diffuseOut -= flesh * light * (direct + bridge * lerp(.22,.068,sole));
+                    alpha = 1 - light * direct * .84;
+                    // A separate stocking already has shaded skin underneath.
+                    // Reveal that skin through the opening, including at grazing angles.
+                    half coverage = 1-smoothstep(.56,.98,missing);
+                    clip(coverage-.001);
+                    diffuseOut *= coverage;
+                    alpha *= coverage;
+                }
                 specOut = glint*layerScale*fabric;
                 albedo.rgb = lerp(skin,dye,fabric);
                 UNITY_BRANCH if (_WardrobeRain > 0)
@@ -854,6 +864,7 @@ Shader "LcL/ToonBody"
             // Ramp level有5个，分别对应5个材质, 分冷暖色调,共10个Level
             half4 frag(Varyings input, half facing : VFACE) : SV_Target
             {
+                ClipFittedHose(input.rest);
                 half coverage = 1;
                 float4 overrideLight = float4(0, 0, 0, 0);
                 float2 uv = input.uv.xy;
@@ -919,10 +930,15 @@ Shader "LcL/ToonBody"
                 materialIndex = _UseMaterial5 != 0 && lightMap.w >= 0.6 && lightMap.w < 0.8 ? 5.0 : materialIndex;
 
                 bool4 isMaterial = materialIndex == float4(2.0, 3.0, 4.0, 5.0);
-                // The second atlas stores exposed skin in band 2, not Keqing's
-                // painted stockings in band 3. Geometry also gates the shared atlas.
+                // Below the exposed thigh the original stocking shares the shoe
+                // band. Above it follow the painted trim, as in StockingSurface.
                 bool authored = _WardrobePart > .5;
-                bool legBand = authored ? (_WardrobePart == 1 && lightMap.a >= .8) : isMaterial.y;
+                bool paintedLeg = _WardrobePart == 4 && (input.rest.y < .755 || lightMap.a >= .2);
+                bool skinAtlas = _WardrobePart == 1 || _WardrobePart == 5;
+                // Fitted patches are built exclusively from cloth triangles.
+                // Their neutral UV is not an atlas mask for the upper thigh.
+                bool pulledCloth = _KnitPull.w > .5 && _HosePressure.z > .5;
+                bool legBand = pulledCloth || (authored ? (paintedLeg || (skinAtlas && lightMap.a >= .8)) : isMaterial.y);
                 if (_KnitPull.w > 0.5 && !legBand) discard;
                 float3 materialColor = isMaterial.x ? _Color2.xyz : _Color.xyz;
                 materialColor = isMaterial.y ? _Color3.xyz : materialColor;
@@ -984,12 +1000,21 @@ Shader "LcL/ToonBody"
                 float3 finalSpecular;
                 //========================= 区分金属高光和其他高光 ================================
                 bool upperLeg = !authored && input.rest.y > .795 && abs(input.rest.w) <= 1.01;
-                bool hosiery = _HoseTop > 0 && (upperLeg || (legBand && abs(abs(input.rest.w)-1) < .01));
+                bool joined = _JoinedSkinTop > 0 && abs(abs(input.rest.w)-1) < .01 &&
+                    (legBand || _WardrobePart == 5 || (_WardrobePart == 4 && input.rest.y < .823));
+                bool stockingTop = joined && _HoseTop > .75 && input.rest.y <= _HoseTop + .002 &&
+                    HoseHemDepth(input.rest,HoseChart(input.rest).x) >= 0;
+                bool hosiery = stockingTop || (_JoinedSkinTop == 0 && _HoseTop > 0 &&
+                    (_FittedHose > .5 || upperLeg || (legBand && abs(abs(input.rest.w)-1) < .01)));
                 half2 fibers = (abs(frac(yarn)-.5)*4-1)*yarnFade;
                 half knit = dot(fibers,half2(.68,.46));
                 UNITY_BRANCH
                 if (hosiery)
                 {
+                    // The original costume's emission mask can bleed from nearby
+                    // accessories. The continuous knit supplies its own highlights.
+                    useEmission = false;
+                    alphaValue = 0;
                     ShadeHosiery(input,normalizeNormal,V,L,knit,albedoTex,finalLightColorMain,finalSpecular,coverage);
                 }
                 else if (lightMap.x > 0.9)
@@ -1013,7 +1038,9 @@ Shader "LcL/ToonBody"
                     {
                         if (_MTUseSpecularRamp != 0.0)
                         {
-                            float2 rampCoord = float2(0.5, specular);
+                            // Both horizontal and vertical specular ramps occur in the atlas sets.
+                            float2 rampCoord = _MTSpecularRamp_TexelSize.z > _MTSpecularRamp_TexelSize.w
+                                ? float2(specular, .5) : float2(.5, specular);
                             specularColor = SAMPLE_TEXTURE2D(_MTSpecularRamp, sampler_MTSpecularRamp, rampCoord).xyz * lightMap.zzz;
                         }
                         else
@@ -1121,17 +1148,11 @@ Shader "LcL/ToonBody"
                 }
                 if (authored && !hosiery)
                 {
-                    // Keep the painted ramp. Use a short filtered transition
-                    // for the extra light on this atlas, outside the knit pass.
-                    float nl = dot(normalizeNormal,L);
-                    float width = clamp(0.65 * fwidth(nl), .115, .22);
-                    half key = smoothstep(.175-width, .175+width, nl);
-                    half form = smoothstep(.04,.94,abs(facingNormal));
-                    half skin = (_WardrobePart == 1 && isMaterial.x) ? 1 : 0;
-                    half3 shade = lerp(half3(.70,.73,.88),half3(.91,.73,.68),skin);
-                    finalLightColorMain *= lerp(shade,1,.80*key+.20*form);
-                    finalLightColorMain += mainTexColor * half3(.085,.04,.032) * skin * (1-key);
-                    if (_WardrobePart == 3)
+                    half skin = (skinAtlas && isMaterial.x) ? 1 : 0;
+                    half key, form;
+                    finalLightColorMain = ApplyBodyForm(finalLightColorMain, mainTexColor, dot(normalizeNormal,L),
+                        facingNormal, skin, _WardrobeFill.rgb, key, form);
+                    if (_WardrobePart == 3 || (_WardrobePart == 5 && materialIndex == 1))
                     {
                         half3 strand = SafeNormalize(float3(0,1,0)-normalizeNormal*normalizeNormal.y);
                         half th = dot(strand,H)+.10;
@@ -1162,7 +1183,7 @@ Shader "LcL/ToonBody"
 
                 //混合光照
                 if (!hosiery)
-                    finalLightColorMain = ShapeDaylightDiffuse(finalLightColorMain, albedoTex.rgb, diffuse, _ES_CharacterColorTone);
+                    finalLightColorMain = ShapeDaylightDiffuse(finalLightColorMain, albedoTex.rgb, diffuse, _ES_CharacterColorTone * _WardrobeFill.a);
                 float3 finalLightColor = finalLightColorMain + finalSpecular;
                 mainTexColor = lerp(finalLightColor, mainTexColor, alphaValue);
                 mainTexColor = useEmission ? mainTexColor : finalLightColor;
@@ -1172,16 +1193,7 @@ Shader "LcL/ToonBody"
                 float3 hitColor = max(_ElementRimColor.xyz, _HitColor.xyz) * hitColorFactor * _HitColorScaler + mainTexColor;
 
                 // 环境光和点光
-                float3 ambientLight = hitColor * _ES_CharacterAmbientBrightness;
-                float3 pointLight = _ES_CharacterPointLightWholeIntensity * mhy_CharacterPointLightColor.xyz;
-                float3 mainLight = saturate(_ES_CharacterMainLightColor.xyz);
-                float pointLightFactor = 1.0 - mhy_CharacterPointLightColor.w;
-                pointLight = (mainLight * pointLightFactor + pointLight) * _ES_CharacterMainLightRatio + 1.0;
-                ambientLight *= pointLight;
-
-                float3 ambientLightColor = _ES_CharacterAmbientLightColor.xyz * _ES_CharacterAmbientLightRatio;
-                ambientLight = ambientLightColor * saturate(ambientLight * 10.0) + ambientLight;
-                ambientLight = _ES_CharacterAmbientLightOn != 0.0 ? ambientLight : hitColor;
+                float3 ambientLight = ApplyBodyAmbient(hitColor);
 
                 // 最终光照颜色
                 float emissionStrength = lerp(alphaValue, 1.0, _EmissionStrengthLerp);
@@ -1206,9 +1218,8 @@ Shader "LcL/ToonBody"
 
                 //=====================边缘光============================
                 float2 screenUV = input.positionCS.xy / _ScaledScreenParams.xy;
-                float3 rimColor = ApplyRimLight(attenColor, screenUV, V, N, NdotV, input.positionCS.z, atten);
-                // return float4(rimColor.rgb, 1);
                 #ifdef _RIM_LIGHT
+                float3 rimColor;
                 if (hosiery)
                 {
                     half edge = 1-smoothstep(.02,.34,abs(facingNormal));
@@ -1216,8 +1227,39 @@ Shader "LcL/ToonBody"
                 }
                 else
                     rimColor = ApplyRimLight(attenColor, screenUV, V, N, NdotV, input.positionCS.z, atten);
-                #endif
                 finalColor.xyz += rimColor;
+                #endif
+                if (_SandalFocus.w > 0 && abs(input.rest.w) < .01)
+                {
+                    float3 d = input.positionWS - _SandalFocus.xyz;
+                    finalColor.rgb += half3(.18,.089,.056)*saturate(1-dot(d,d)*80*_SandalFocus.w);
+                }
+
+                // The exposed band above the separate stocking belongs to the leg.
+                // Match its boundary response, then return to the painted atlas
+                // before reaching the trim. Keep the original costume material IDs.
+                if (joined && !hosiery && input.rest.y < _JoinedSkinTop)
+                {
+                    half3 baseSkin = lerp(half3(1,.83,.745),half3(.98,.47,.411),.04);
+                    half3 thigh = ShadeYaeSkin(baseSkin,.71,.12,0,1,_WardrobeRain,light,normalizeNormal,V,
+                        dot(normalizeNormal,L),saturate(facingNormal),saturate(dot(normalizeNormal,H)),input.positionCS);
+                    half fade = smoothstep(_JoinedSkinTop-.039,_JoinedSkinTop,input.rest.y);
+                    half exposure = (.58 + .42 * saturate(dot(normalizeNormal,L))) * light.shadowAttenuation * _ES_CharacterMainLightBrightness;
+                    thigh = RainOnLeg(thigh,input.rest,normalizeNormal,H,exposure);
+                    finalColor.rgb = lerp(thigh,finalColor.rgb,fade);
+                }
+
+                // Material 2 is also used by hair and costume trim. Restrict
+                // rain to the matte skin band of the authored body atlases.
+                UNITY_BRANCH if (_WardrobeRain > 0)
+                {
+                    half mask = (isMaterial.x && !hosiery && !joined && _WardrobePart != 3) ? 1 : 0;
+                    mask *= smoothstep(.81,.95,lightMap.a) * (1 - smoothstep(.06,.25,lightMap.r));
+                    mask *= smoothstep(.40,.70,albedoTex.r) * smoothstep(.0,.055,albedoTex.r-albedoTex.b);
+                    half exposure = (.58 + .42 * saturate(dot(normalizeNormal,L))) * atten * _ES_CharacterMainLightBrightness;
+                    half2 water = RainOnAtlas(uv,input.positionWS,normalizeNormal,H,exposure,mask,false);
+                    finalColor.rgb = WetSkin(finalColor.rgb,water);
+                }
 
                 // The inset lining renders the reverse side of each skirt panel.
                 if (input.rest.w > 1.5 && facing < 0)
@@ -1265,6 +1307,7 @@ Shader "LcL/ToonBody"
                 float _OutlineType;
                 float _OutlineWidth;
                 float _MaxOutlineZOffset;
+                float _JoinedSkinTop;
                 float _Scale;
                 float _MainTexAlphaUse;
                 float _MainTexAlphaCutoff;
@@ -1286,12 +1329,20 @@ Shader "LcL/ToonBody"
             SAMPLER(sampler_LightMapTex);
 
             #pragma vertex BodyOutlineVertex
-            #pragma fragment ToonOutlineFragment
+            #pragma fragment BodyOutlineFragment
 
             #include "Assets/Shaders/Libs/ToonOutlineCore.hlsl"
-            Varyings BodyOutlineVertex(Attributes input, float4 rest : TEXCOORD2, float2 relief : TEXCOORD3, float4 ids : TEXCOORD4, float4 weights : TEXCOORD5)
+            half4 BodyOutlineFragment(Varyings input, float4 coord : TEXCOORD7) : SV_Target
             {
+                ClipFittedHose(coord);
+                return ToonOutlineFragment(input);
+            }
+            Varyings BodyOutlineVertex(Attributes input, float4 rest : TEXCOORD2, float2 relief : TEXCOORD3, float4 ids : TEXCOORD4, float4 weights : TEXCOORD5, out float4 coord : TEXCOORD7)
+            {
+                coord=rest;
                 input.positionOS.xyz += KnitRecovery(relief, rest, ids, weights).xyz + HoseHemDisplacement(rest,input.normalOS.xyz);
+                if ((_JoinedSkinTop > 0 || _FittedHose > .5) && abs(abs(rest.w)-1) < .01 && abs(rest.y-.75) < .06)
+                    input.color.w *= LegOutlineScale(input);
                 Varyings output = ToonOutlineVertex(input);
                 if (rest.w > 1.5)
                 {

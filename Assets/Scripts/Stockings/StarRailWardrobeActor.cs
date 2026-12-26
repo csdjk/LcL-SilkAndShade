@@ -2,8 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-// Preview rig for captured meshes without an authored skeleton.
-// Source materials and garment geometry are preserved.
+// Shared wardrobe for imported skeletons and skinned Star Rail captures.
 public sealed class StarRailWardrobeActor : MonoBehaviour
 {
     public Transform chest, head;
@@ -11,8 +10,40 @@ public sealed class StarRailWardrobeActor : MonoBehaviour
     public string characterId;
     public Shader fabricShader;
     public bool authoredRig;
+    public SkinnedMeshRenderer longHair;
+    public Material[] whiteOutfit;
+    Material[] blueOutfit;
+    public bool HasWhiteOutfit => whiteOutfit != null && whiteOutfit.Length > 0;
+    public bool WearingWhite { get; private set; }
+
+    public void SetWhiteOutfit(bool white)
+    {
+        if (!HasWhiteOutfit) return;
+        if (white != WearingWhite)
+        {
+            var body = fabricRenderers[0];
+            if (blueOutfit == null) blueOutfit = body.sharedMaterials;
+            var slots = white ? whiteOutfit : blueOutfit;
+            if (Stockings?.Footwear.Sandals != null) Stockings.Footwear.ChangeOutfit((Material[])slots.Clone());
+            else body.sharedMaterials = slots;
+            WearingWhite = white;
+        }
+        SetLongHair(white);
+    }
+
+    public void SetLongHair(bool visible)
+    {
+        if (!longHair || longHair.enabled == visible) return;
+        CancelGrip();
+        longHair.enabled = visible;
+    }
+
     public TextAsset stockingData;
     public int stockingSlot;
+    public Material knitMaterial;
+    public Vector2 bootTops;
+    public Transform[] idleArms;
+    Material[] originalOutfit, knitOutfit;
     public StockingInteraction Stockings { get; private set; }
     public bool WearingStockings => Stockings != null && StyleIndex >= 0;
     readonly List<Renderer> faceParts = new List<Renderer>();
@@ -25,11 +56,22 @@ public sealed class StarRailWardrobeActor : MonoBehaviour
         if (!stockingData || Stockings != null) return;
         SkinnedMeshRenderer face = null;
         if (authoredRig)
-            foreach (var r in GetComponentsInChildren<SkinnedMeshRenderer>())
+            foreach (var r in GetComponentsInChildren<SkinnedMeshRenderer>(true))
                 if (r.name == "Face") { face = r; break; }
-        var surface = new StockingSurface(transform, fabricRenderers[0], stockingData, stockingSlot, face);
-        var rig = new CharacterDrag(transform, GetComponentsInChildren<Transform>(true), authoredRig ? surface.body : null);
-        Stockings = new StockingInteraction(camera, surface, rig, audio);
+        var body = fabricRenderers[0];
+        SkinnedMeshRenderer[] outfit = null;
+        if (knitMaterial)
+        {
+            outfit = GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            originalOutfit = body.sharedMaterials;
+            knitOutfit = (Material[])originalOutfit.Clone();
+            knitOutfit[stockingSlot] = knitMaterial;
+            body.sharedMaterials = knitOutfit;
+        }
+        if (HasWhiteOutfit && blueOutfit == null) blueOutfit = body.sharedMaterials;
+        var surface = new StockingSurface(transform, body, stockingData, stockingSlot, face, outfit, longHair);
+        var rig = new CharacterDrag(transform, GetComponentsInChildren<Transform>(true), surface);
+        Stockings = new StockingInteraction(camera, surface, rig, audio, bootTops: bootTops);
         SelectStyle(HosieryDefaults.Resolve(Styles, null));
     }
 
@@ -48,7 +90,7 @@ public sealed class StarRailWardrobeActor : MonoBehaviour
     }
     // StarRailWardrobeBake writes the same normalized height chart for both
     // captured rigs. Legacy prefabs deserialize new float fields as zero.
-    const float fabricStart = .16f, thighTop = .44f, fullTop = .54f;
+    const float fabricStart = .16f, thighTop = .44f * HosieryStyle.ThighHemFit, fullTop = .54f;
     public Transform[] idleHair;
     Quaternion chestRest, headRest;
     BodiceMotion bodice;
@@ -61,7 +103,8 @@ public sealed class StarRailWardrobeActor : MonoBehaviour
     public float Gloss { get; private set; } = .45f;
     HosieryStyle[] styles;
     MaterialPropertyBlock block;
-    float time;
+    float time, idleBlend = 1;
+    bool HasArmRig => idleArms != null && idleArms.Length == 4;
     Vector2 hems, previousHems, pointerStart;
     Vector4 grip;
     Vector2 gripTarget, gripVelocity;
@@ -74,7 +117,6 @@ public sealed class StarRailWardrobeActor : MonoBehaviour
     Camera gripCamera;
     float gripDepth;
     internal bool HoldingBodice => bodice?.Held == true;
-    internal Vector3 BodiceContact => contact.part.Contact(contact.triangle, contact.bary);
 
     public HosieryStyle[] Styles
     {
@@ -104,6 +146,8 @@ public sealed class StarRailWardrobeActor : MonoBehaviour
                 Stockings.SelectStyle(index);
                 Gloss = Stockings.wardrobe.Gloss;
             }
+            if (knitMaterial && (StyleIndex < 0) != (index < 0))
+                fabricRenderers[0].sharedMaterials = index < 0 ? originalOutfit : knitOutfit;
             StyleIndex = index;
             Stockings.SetFabricVisible(WearingStockings);
             return;
@@ -133,7 +177,7 @@ public sealed class StarRailWardrobeActor : MonoBehaviour
     public void BindSharedStage()
     {
         CaptureRest();
-        if (!authoredRig && bodice == null)
+        if (!authoredRig && !stockingData && bodice == null)
         {
             bool tall = characterId == "HuangQuan";
             bodice = new BodiceMotion(transform, chest, tall ? 1.24f : 1.20f, tall ? .096f : .080f, tall ? 22 : 25);
@@ -218,10 +262,9 @@ public sealed class StarRailWardrobeActor : MonoBehaviour
 
     // Use the visible skinned triangle, not a collider frozen at the bind pose.
     // Body2 can be in front of Body, and the hair must occlude both.
-    StockingSurface.Hit Pick(Camera camera, Vector2 pixel) => Stockings != null ?
+    internal StockingSurface.Hit Pick(Camera camera, Vector2 pixel) => Stockings != null ?
         Stockings.Pick(pixel) : StockingSurface.PickNearest(camera.ScreenPointToRay(pixel), parts);
 
-    internal bool HoverBodice(Camera camera, Vector2 pixel) => bodice.CanGrab(Pick(camera, pixel));
 
     public bool TryPick(Camera camera, Vector2 pixel, out Vector3 point)
     {
@@ -230,9 +273,26 @@ public sealed class StarRailWardrobeActor : MonoBehaviour
         return hit.hit;
     }
 
-    public bool TryBegin(Camera camera, Vector2 pixel)
+    public bool TryBegin(Camera camera, Vector2 pixel) => TryBegin(camera, pixel, Pick(camera, pixel));
+
+    internal bool CanGrab(StockingSurface.Hit hit) => hit.hit &&
+        (Stockings != null ? Stockings.CanGrab(hit) : bodice.CanGrab(hit) || TryFabricGrip(hit,out _,out _));
+
+    bool TryFabricGrip(StockingSurface.Hit hit, out Vector4 chart, out float top)
     {
-        var hit = Pick(camera, pixel);
+        chart = default;
+        top = 0;
+        if (Current == null || hit.part.renderer != fabricRenderers[0]) return false;
+        int t = hit.triangle;
+        var ids = hit.part.triangles;
+        chart = fabricChart[ids[t]] * hit.bary.x + fabricChart[ids[t+1]] * hit.bary.y
+              + fabricChart[ids[t+2]] * hit.bary.z;
+        top = Hem(chart.w < 0 ? -1 : 1);
+        return Mathf.Abs(chart.w) >= .5f && chart.y >= fabricStart && chart.y <= top + .015f;
+    }
+
+    internal bool TryBegin(Camera camera, Vector2 pixel, StockingSurface.Hit hit)
+    {
         if (Stockings != null)
         {
             if (!Stockings.CanGrab(hit)) return false;
@@ -248,14 +308,8 @@ public sealed class StarRailWardrobeActor : MonoBehaviour
             gripDepth = camera.WorldToScreenPoint(point).z;
             return true;
         }
-        if (Current == null || hit.part.renderer != fabricRenderers[0]) return false;
-        int t = hit.triangle;
-        var ids = hit.part.triangles;
-        var chart = fabricChart[ids[t]] * hit.bary.x + fabricChart[ids[t+1]] * hit.bary.y
-                  + fabricChart[ids[t+2]] * hit.bary.z;
+        if (!TryFabricGrip(hit,out var chart,out var top)) return false;
         float side = chart.w < 0 ? -1 : 1;
-        float top = Hem(side);
-        if (Mathf.Abs(chart.w) < .5f || chart.y < fabricStart || chart.y > top + .015f) return false;
         held = true;
         heldHem = Current.HasHem && Mathf.Abs(chart.y - top) < .035f;
         previousHems = hems;
@@ -375,7 +429,8 @@ public sealed class StarRailWardrobeActor : MonoBehaviour
         bodice?.Reset();
         Stockings?.body.Bodice?.Reset();
         Idle = !Idle;
-        if (!Idle) ApplyPose(0, 0);
+        if (!Idle && !HasArmRig) ApplyPose(0, 0);
+        Stockings?.Footwear.Tick(0,false);
     }
 
     void CaptureRest()
@@ -391,12 +446,29 @@ public sealed class StarRailWardrobeActor : MonoBehaviour
         }
     }
 
-    void ApplyPose(float breathe, float sway)
+    void ApplyPose(float breathe, float sway, float weight = 1)
     {
         CaptureRest();
         if (chest) chest.localRotation = chestRest * Quaternion.Euler(breathe, sway, sway * .3f);
         if (head) head.localRotation = headRest * Quaternion.Euler(-breathe * .45f, -sway * .65f, sway * .25f);
-        if(authoredRig && idleHair!=null)
+        if (HasArmRig)
+        {
+            // The captured rigs have identity local rest rotations. A slower
+            // shoulder shift and a delayed wrist lead keep the feet planted.
+            float shift = Mathf.Sin(time * .57f) * weight;
+            float reach = Mathf.Sin(time * .57f - .4f) * weight;
+            // Alternate a short glance with the relaxed forward gaze. The
+            // pointer layer is added later by CameraController in actor space.
+            float glance = Mathf.SmoothStep(0,1,Mathf.InverseLerp(.55f,1,Mathf.Sin(time*.59f)));
+            head.localRotation *= Quaternion.Euler(new Vector3(1.5f,-6,2.2f) * (glance * weight));
+            for (int i = 0; i < 2; i++)
+            {
+                float side = i == 0 ? -1 : 1;
+                idleArms[i * 2].localRotation = Quaternion.Euler(side * shift * 2, 0, side * breathe);
+                idleArms[i * 2 + 1].localRotation = Quaternion.Euler(-side * reach * 2, sway, 0);
+            }
+        }
+        if(idleHair!=null)
             for(int i=0;i<idleHair.Length;i++)
                 if(idleHair[i])idleHair[i].localRotation=hairRest[i]*Quaternion.Euler(.30f*breathe,.28f*sway,.22f*sway);
     }
@@ -415,11 +487,17 @@ public sealed class StarRailWardrobeActor : MonoBehaviour
     {
         if (Stockings == null) TickGrip(dt);
         Stockings?.body.BeforeAnimation();
-        if (Idle)
+        if (Idle || (HasArmRig && idleBlend > 0))
         {
-            time += Mathf.Min(dt, .05f);
-            ApplyPose(Mathf.Sin(time * 1.6f) * .8f, Mathf.Sin(time * .78f) * 1.35f);
+            float step = Mathf.Min(dt,.05f);
+            if (Idle) time += step;
+            // Keep the phase when reversing a pause half-way through a blend.
+            if (HasArmRig) idleBlend = Mathf.MoveTowards(idleBlend,Idle ? 1 : 0,step * 4);
+            float weight = Mathf.SmoothStep(0,1,idleBlend);
+            ApplyPose(Mathf.Sin(time * 1.6f) * .8f * weight, Mathf.Sin(time * .78f) * 1.35f * weight, weight);
         }
+        // Apply the seated torso and hand contacts on top of the idle pose.
+        Stockings?.Footwear.Tick(dt,Idle);
         bodice?.Tick(dt);
     }
 }

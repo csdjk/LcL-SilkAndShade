@@ -21,50 +21,56 @@ public static class WardrobeMaterialAudit
     public static void Run()
     {
         foreach (var id in new[] { "YaeMiko", "HuangQuan", "JinLiu" })
+            CheckActor(id);
+    }
+
+    internal static void CheckActor(string id)
+    {
+        var prefab = Resources.Load<GameObject>("StarRail/Adapted/" + id);
+        if (!prefab) throw new InvalidDataException("Missing wardrobe actor " + id);
+        var seen = new HashSet<Material>();
+        foreach (var renderer in prefab.GetComponentsInChildren<SkinnedMeshRenderer>())
         {
-            var prefab = Resources.Load<GameObject>("StarRail/Adapted/" + id);
-            if (!prefab) throw new InvalidDataException("Missing wardrobe actor " + id);
-            var seen = new HashSet<Material>();
-            foreach (var renderer in prefab.GetComponentsInChildren<SkinnedMeshRenderer>())
+            if (!renderer.enabled && renderer.name!="EffectHair") continue;
+            foreach (var material in renderer.sharedMaterials)
             {
-                if (!renderer.enabled) continue;
-                foreach (var material in renderer.sharedMaterials)
+                if (!material || !material.shader || material.shader.name == "Hidden/InternalErrorShader")
+                    throw new InvalidDataException($"Missing material on {id}/{renderer.name}");
+                if (!seen.Add(material)) continue;
+                if (material.shader.name == "LcL/ToonBody" || material.shader.name == "LcL/ToonFace")
                 {
-                    if (!material || !material.shader || material.shader.name == "Hidden/InternalErrorShader")
-                        throw new InvalidDataException($"Missing material on {id}/{renderer.name}");
-                    if (!seen.Add(material)) continue;
-                    if (id == "YaeMiko")
+                    if (material.shader.name == "LcL/ToonFace")
                     {
-                        if (material.name == "Yae_Face")
-                        {
-                            Check(material, "_MainTex", true, "Face_Diffuse");
-                            Check(material, "_LightMapTex", false, "FaceMap");
-                            Check(material, "_FaceMapTex", false, "Face_LightMap");
-                            continue;
-                        }
-                        var part = material.name == "Yae_Hair" ? "Hair" : "Body";
-                        Check(material, "_MainTex", true, part + "_Diffuse");
-                        Check(material, "_LightMapTex", false, part + "_LightMap");
-                        Check(material, "_MTMap", false, "MetalMap");
-                        Check(material, "_PackedShadowRampTex", true, part + "_Ramp");
+                        Check(material, "_MainTex", true, "Face_Diffuse");
+                        Check(material, "_LightMapTex", false, id=="Furina" ? "Avatar_Tex_Face_Shadow" : "FaceMap");
+                        Check(material, "_FaceMapTex", false, "Face_LightMap");
+                        continue;
                     }
+                    bool effect = renderer.name=="EffectHair";
+                    var part = effect || material.name.EndsWith("_Hair") ? "Hair" : "Body";
+                    Check(material, "_MainTex", true, effect ? GenshinWardrobeBake.EffectPrefix+"Diffuse" : part + "_Diffuse");
+                    Check(material, "_LightMapTex", false, effect ? GenshinWardrobeBake.EffectPrefix+"Lightmap" : part + "_LightMap");
+                    Check(material, "_MTMap", false, "MetalMap");
+                    if (id=="Furina" && material.GetFloat("_MTUseSpecularRamp")!=0)
+                        Check(material, "_MTSpecularRamp", true, GenshinWardrobeBake.SpecularRamp);
+                    Check(material, "_PackedShadowRampTex", true, part + "_Ramp");
+                }
+                else
+                {
+                    // The brow overlay and second face pass use no textures.
+                    if (material.name == "Face2" || (id == "HuangQuan" && material.name == "Eye")) continue;
+                    Check(material, "_BaseMap", true);
+                    if (material.name == "Face") Check(material, "_FaceMap", false);
                     else
                     {
-                        // The brow overlay and second face pass use no textures.
-                        if (material.name == "Face2" || (id == "HuangQuan" && material.name == "Eye")) continue;
-                        Check(material, "_BaseMap", true);
-                        if (material.name == "Face") Check(material, "_FaceMap", false);
-                        else
-                        {
-                            Check(material, "_LightMap", false);
-                            Check(material, "_DiffuseRampMultiTex", true);
-                            Check(material, "_DiffuseCoolRampMultiTex", true);
-                        }
+                        Check(material, "_LightMap", false);
+                        Check(material, "_DiffuseRampMultiTex", true);
+                        Check(material, "_DiffuseCoolRampMultiTex", true);
                     }
                 }
             }
-            if (seen.Count < 4) throw new InvalidDataException("Incomplete materials for " + id);
-            Debug.Log($"WARDROBE_MAPS PASS {id} materials={seen.Count}");
         }
+        if (seen.Count < 4) throw new InvalidDataException("Incomplete materials for " + id);
+        Debug.Log($"WARDROBE_MAPS PASS {id} materials={seen.Count}");
     }
 }

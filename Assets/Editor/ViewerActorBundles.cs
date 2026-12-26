@@ -14,6 +14,9 @@ internal static class ViewerActorBundles
     [MenuItem("Tools/Silk and Shade/Build local showcase WebGL")]
     public static void BuildWeb() => Build("Build/ShowcaseWeb");
 
+    [MenuItem("Tools/Silk and Shade/Build local Tide WebGL")]
+    public static void BuildTideWeb() => Build("Build/TideWeb");
+
     [MenuItem("Tools/Silk and Shade/Build Pages showcase WebGL")]
     public static void BuildPages() => Build("Build/StockingsWeb");
 
@@ -28,8 +31,17 @@ internal static class ViewerActorBundles
         const string folder = "Library/ViewerActors";
         Directory.CreateDirectory(folder);
         var staged = new Dictionary<string,string>();
+        void Stage(string source, string path)
+        {
+            string error = AssetDatabase.MoveAsset(source, path);
+            if (error.Length != 0) throw new IOException(error);
+            staged.Add(path, source);
+        }
         try
         {
+            // Resources are bundled even when their character scene is omitted.
+            Stage("Assets/WuwaURP/Resources/Tide/FleurdelysToes.asset", "Assets/WuwaURP/Viewer_FleurdelysToes.asset");
+            Stage("Assets/WuwaURP/Resources/Tide/Portraits/Fleurdelys.png", "Assets/WuwaURP/Viewer_Fleurdelys.png");
             var builds = new List<AssetBundleBuild>();
             foreach (string id in ids)
             {
@@ -41,9 +53,7 @@ internal static class ViewerActorBundles
                     !source.EndsWith(suffix + id + ".prefab", StringComparison.Ordinal))
                     throw new InvalidDataException("Missing generated character: " + id);
                 string path = source.Substring(0, source.IndexOf(suffix, StringComparison.Ordinal)) + "/Viewer_" + id + ".prefab";
-                string error = AssetDatabase.MoveAsset(source, path);
-                if (error.Length != 0) throw new IOException(error);
-                staged.Add(path, source);
+                Stage(source, path);
                 builds.Add(new AssetBundleBuild {
                     assetBundleName = id.ToLowerInvariant() + ".bundle",
                     assetNames = new[] { path }, addressableNames = new[] { id }
@@ -53,7 +63,7 @@ internal static class ViewerActorBundles
                 BuildAssetBundleOptions.ChunkBasedCompression | BuildAssetBundleOptions.StrictMode, BuildTarget.WebGL);
             if (!manifest || builds.Any(b => manifest.GetAllDependencies(b.assetBundleName).Length != 0))
                 throw new InvalidDataException("Expected independent WebGL character bundles");
-            StockingBake.BuildWebAt(output, folder + "/ViewerActors.manifest");
+            StockingBake.BuildWebAt(output, folder + "/ViewerActors.manifest", includeTide: true);
             foreach (var build in builds)
                 File.Copy(folder + "/" + build.assetBundleName, output + "/Build/" + build.assetBundleName, true);
             // Bind the list to this generated page. Old files in the build directory are ignored.

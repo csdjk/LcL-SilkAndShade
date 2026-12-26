@@ -11,7 +11,25 @@ using System.IO.MemoryMappedFiles;
 internal sealed class WallpaperPointerInput : IDisposable
 {
     const int Unit = 1000000, Slots = 512, Header = 64, Record = 20;
+    const int GazeOffset = 36;
     internal const int Move=1, Down=2, Up=3, Wheel=4, Cancel=5, Leave=6;
+    // The host samples this independently of clicks, dragging and scrolling.
+    // Never feed this point to the gesture or fabric interaction paths.
+    internal Vector2? GazePixel
+    {
+        get
+        {
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            if (memory == null) return null;
+            int packed = memory.ReadInt32(GazeOffset);
+            if (packed == 0) return null;
+            return new Vector2(((packed & 65535) - 1) / 65535f * Screen.width,
+                (1f - (packed >> 16 & 65535) / 65535f) * Screen.height);
+#else
+            return null;
+#endif
+        }
+    }
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
     MemoryMappedFile map;
     MemoryMappedViewAccessor memory;

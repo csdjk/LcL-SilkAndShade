@@ -2,6 +2,9 @@ Shader "LcL/ViewerGlass"
 {
     Properties
     {
+        [HideInInspector] _HoverTint ("Hover", Vector) = (.29,.093,.76,0)
+        [HideInInspector] _RimLow ("Lower rim", Vector) = (.55,.28,1,0)
+        [HideInInspector] _RimHigh ("Upper rim", Vector) = (1,.72,.37,0)
         [PerRendererData] _MainTex ("Thumbnail", 2D) = "white" {}
         [HideInInspector] _StencilComp ("Stencil Comparison", Float) = 8
         [HideInInspector] _Stencil ("Stencil ID", Float) = 0
@@ -37,6 +40,7 @@ Shader "LcL/ViewerGlass"
             #include "UnityUI.cginc"
             sampler2D _MainTex, _ViewerFrostBackdrop;
             float4 _ClipRect;
+            half3 _HoverTint, _RimLow, _RimHigh;
             struct Vertex
             {
                 float4 position : POSITION;
@@ -96,10 +100,9 @@ Shader "LcL/ViewerGlass"
                         half3 scene = tex2D(_ViewerFrostBackdrop, i.screen.xy / i.screen.w).rgb;
                         rgb = rgb * (.80h+.35h*light) + min(scene, half3(.24,.12,.36))*.075h;
                     }
-                    // A fine orchid-to-champagne edge marks the selection.
                     rgb *= .85h + .24h*light;
-                    rgb = lerp(rgb, half3(.29,.093,.76), over*.58h);
-                    half3 rim = lerp(half3(.55,.28,1),half3(1,.72,.37),light);
+                    rgb = lerp(rgb, _HoverTint, over*.58h);
+                    half3 rim = lerp(_RimLow,_RimHigh,light);
                     float width = max(1.25,1.8*aa);
                     half edge = smoothstep(-width-aa,-width+aa,distance);
                     rgb = lerp(rgb,rim,edge*saturate(selected*.84h+over*.46h));

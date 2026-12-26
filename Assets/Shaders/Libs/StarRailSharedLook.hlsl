@@ -25,8 +25,8 @@ float SRSceneKey(float ndl)
 float SRBodyKey(float ndl, float fabric)
 {
     float width = clamp(0.65 * fwidth(ndl), 0.105, 0.22);
-    float band = smoothstep(0.135 - width, 0.135 + width, ndl);
-    return lerp(band, SRSceneKey(ndl), lerp(0.16, 1.0, saturate(fabric)));
+    float band = smoothstep(0.045 - width, 0.045 + width, ndl);
+    return lerp(band, SRSceneKey(ndl), lerp(0.24, 1.0, saturate(fabric)));
 }
 
 float3 SRSceneLight(float3 engineLight, float key)
@@ -39,30 +39,30 @@ float3 SRSceneLight(float3 engineLight, float key)
                          saturate(_ES_CharacterAmbientLightOn));
     float3 ambientTint = lerp(1.0, saturate(_ES_CharacterAmbientLightColor),
                              0.16 * saturate(_ES_CharacterAmbientLightOn));
-    // Lower the neutral fill rather than dimming the whole scene.
-    return engineLight * lerp(ambientTint * ambient * 0.79,
-                              keyTint * brightness, 0.32 + 0.68 * key);
+    // The authored ramp already distinguishes light and shadow. Match the
+    // stage fill at the dark end so it is not attenuated a second time.
+    return engineLight * lerp(ambientTint * ambient,
+                              keyTint * brightness, 0.24 + 0.76 * key);
 }
 
 float3 SRDiffuseShape(float key, float ndv, float ao, float skin, float hair, float fabric)
 {
-    float viewFill = smoothstep(0.02, 0.95, saturate(ndv));
-    float cavity = lerp(0.84, 1.0, saturate(ao * 2.4));
-    float3 clothShade = lerp(float3(0.59,0.62,0.76), float3(1.0,0.99,1.0), key);
-    float3 skinShade = lerp(float3(0.85,0.68,0.64), float3(1.0,0.98,0.96), key);
-    skinShade += float3(0.065,0.014,0.006) * (1.0 - abs(key * 2.0 - 1.0));
-    float3 hairShade = lerp(float3(0.46,0.53,0.69), float3(0.98,0.99,1.0), key);
-    float3 shape = lerp(lerp(clothShade, skinShade, skin), hairShade, hair);
-    shape += (0.019 + 0.028 * skin) * viewFill * (1.0 - key);
-    // A restrained normal-facing fill gives curved surfaces volume even
-    // when the shared key is almost frontal. Keep the toon ramp boundary.
-    float3 clothForm = lerp(float3(0.78,0.80,0.90),1.0,viewFill);
-    float3 skinForm = lerp(float3(0.85,0.75,0.69),1.0,viewFill);
-    float3 hairForm = lerp(float3(0.58,0.65,0.83),1.0,viewFill);
-    float3 form = lerp(lerp(clothForm,skinForm,skin),hairForm,hair);
-    shape *= lerp(1.0, form, lerp(0.40, 1.0, fabric));
-    shape *= lerp(cavity, 1.0, skin * 0.65);
-    return lerp(1.0, shape, saturate(_SRLookDetail.x) * SRLookBlend());
+    // Work on the existing ramp. Keep contact shadows in seams while
+    // letting the sky side of the form carry coloured bounce.
+    float facing = smoothstep(.04,.94,saturate(ndv));
+    float cavity = lerp(.92,1.0,saturate(ao*2.4));
+    float3 shade = lerp(float3(.79,.81,1.02),float3(.96,.78,.76),skin);
+    shade = lerp(shade,float3(.68,.76,1.02),hair);
+    float3 lit = lerp(float3(1,.995,1.02),float3(1,.99,.98),skin);
+    lit = lerp(lit,float3(.92,.96,1.02),hair);
+    float3 shape = lerp(shade,lit,key);
+    float shadow = 1.0 - key;
+    shape += float3(.064,.019,.009) * skin * (4.0 * key * shadow);
+    shape += (.05 + .04*hair) * facing * shadow;
+    float3 edge = lerp(float3(.89,.90,.99),float3(.97,.84,.80),skin);
+    edge = lerp(edge,float3(.63,.71,.91),hair);
+    shape *= lerp(edge,1.0,facing) * lerp(cavity,1.0,skin*.65);
+    return lerp(1.0,shape,saturate(_SRLookDetail.x) * SRLookBlend());
 }
 
 float3 SRHairSheen(float3 albedo, float3 n, float3 h, float3 strandAxis,
@@ -74,18 +74,23 @@ float3 SRHairSheen(float3 albedo, float3 n, float3 h, float3 strandAxis,
     float strandLen = dot(strand,strand);
     strand = strandLen > 0.0001 ? strand * rsqrt(max(strandLen,0.0001)) :
              SafeNormalize(cross(n,float3(0.0,0.0,1.0)));
-    float th = dot(strand,h);
-    float lobe = pow(saturate(1.0 - th * th), 15.0);
-    float band = lerp(lobe, smoothstep(0.47, 0.70, lobe), 0.62);
-    float shifted = th + 0.19;
-    float secondary = pow(saturate(1.0 - shifted * shifted), 36.0);
-    float3 tint = lerp(float3(0.39,0.46,0.66), sqrt(saturate(albedo)), 0.62);
-    float front = smoothstep(0.03,0.5,saturate(ndv));
-    float normalHalf = smoothstep(0.12,0.94,saturate(dot(n,h)));
-    // Primary broad satin lobe and a tighter reflected-light lobe.
-    return tint * (band * 0.105 + secondary * 0.063) *
-           front * (0.18 + 0.82 * normalHalf) *
-           (0.26 + 0.74 * key) * max(0,_SRLookDetail.w) * SRLookBlend();
+    float th = dot(strand,h) - .045;
+    float lobe = pow(saturate(1.0 - th*th),32.0);
+    float band = lerp(lobe,smoothstep(.44,.72,lobe),.56);
+    float shifted = th + .22;
+    float secondary = pow(saturate(1.0 - shifted*shifted),42.0);
+    float silver = smoothstep(.36,.74,albedo.g);
+    float3 tint = lerp(float3(.64,.48,1), float3(.61,.85,1), silver);
+    float front = smoothstep(.03,.52,ndv);
+    float alignment = smoothstep(.08,.9,dot(n,h));
+    float reflection = (band*.134 + secondary*.052) * front *
+                       (.23+.77*alignment) * (.31+.69*key);
+    // Broad sky reflection along the silhouette, including the unlit side.
+    #if defined(_RIM_LIGHT)
+        float edge = 1.0 - saturate(ndv);
+        reflection += edge*edge*(.040+.040*(1-key))*saturate(_SRLookDetail.y);
+    #endif
+    return tint * reflection * max(0,_SRLookDetail.w) * SRLookBlend();
 }
 
 float SRSkinColorMask(float3 albedo)
@@ -100,28 +105,21 @@ float SRSkinColorMask(float3 albedo)
 
 float3 SRLookFinish(float3 color, float skin, float key)
 {
-    // Grade only the Star Rail material output, in linear light.
-    // Restore chroma to darker clothing without a scene-wide tint.
-    float3 c = max(color, 0.0) * max(_SRLook.y, 0.01);
-    float luma = dot(c,float3(0.2126,0.7152,0.0722));
-    // Preserve embroidery in navy fabric without raising true black.
-    c += float3(.009,.012,.020)*smoothstep(.0,.08,luma)*(1-smoothstep(.09,.42,luma));
-    float darkDensity = lerp(.96,1.0,smoothstep(0.05,0.55,luma));
-    float3 dense = max(0.0,lerp(luma.xxx,c,1.085)) * darkDensity;
+    float3 c = max(color,0.0) * max(_SRLook.y,.01);
+    float luma = dot(c,float3(.2126,.7152,.0722));
+    // A continuous gain on dark thread and leather. Zero remains zero and
+    // the specular peak keeps its original hue, even on saturated blue.
+    float toe = .046 / (.048 + luma);
+    float3 textile = max(0,lerp(luma.xxx,c,1.10)) * (1.0 + toe);
+    float3 complexion = c * lerp(float3(1.04,.82,.80),float3(1.02,.91,.86),key);
+    c = lerp(textile,complexion,saturate(skin));
 
-    // Warm peach skin, not a pink or yellow overlay. Multiplicative color
-    // correction preserves the source facial texture, SDF and painted detail.
-    float3 skinTint = lerp(float3(1.0,0.76,0.72),float3(1.0,0.84,0.80),key);
-    float3 skinColor = c * skinTint;
-    c = lerp(dense,skinColor,saturate(skin));
-
-    // Hue-preserving shoulder prevents pale materials from flattening into
-    // clipped white. It does not lift black levels or wash out saturation.
+    // Reserve the top fifth for specular and emission. The curve and
+    // its slope join continuously, with a finite ceiling of 1 in linear RGB.
     float peak = max(c.r,max(c.g,c.b));
-    float excess = max(peak - 0.61,0.0);
-    float shoulder = min(peak,0.61) + excess / (1.0 + 1.95 * excess);
-    float3 graded = c * (shoulder / max(peak,0.0001));
-    return lerp(color, graded, SRLookBlend());
+    float excess = max(peak-.80,0.0);
+    float shoulder = min(peak,.80) + excess / (1.0 + 5.0*excess);
+    return lerp(color,c * (shoulder / max(peak,.0001)),SRLookBlend());
 }
 
 float3 SROutlineTint(float3 source, float3 baseColor, float ndl)

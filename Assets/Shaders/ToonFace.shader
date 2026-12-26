@@ -251,6 +251,7 @@ Shader "LcL/ToonFace"
             float _ES_CharacterMainLightRatio;
             float _ES_CharacterPointLightWholeIntensity;
 
+            #include "Assets/Shaders/Libs/WardrobeRain.hlsl"
             TEXTURE2D(_MainTex);
             SAMPLER(sampler_MainTex);
             TEXTURE2D(_LightMapTex);
@@ -363,6 +364,15 @@ Shader "LcL/ToonFace"
                 float alphaValue = useEmission ? albedoTex.w : 0.0;
 
                 // Face Shadow-----------------------
+                // Exclude the eye, brow and lip islands in the face ID map.
+                half2 water = 0;
+                UNITY_BRANCH if (_WardrobeRain > 0)
+                {
+                    half mask = smoothstep(.80,.98,lightMap.r) * smoothstep(.32,.60,albedoTex.g)
+                              * smoothstep(.02,.09,albedoTex.r-albedoTex.b);
+                    half exposure = (.58 + .42 * saturate(dot(normalizeNormal,L))) * atten * _ES_CharacterMainLightBrightness;
+                    water = RainOnAtlas(uv,input.positionWS,normalizeNormal,H,exposure,mask,true);
+                }
                 if (_HeadForward.w > .5)
                 {
                     // Evaluate signed distance directly so frontal light never
@@ -385,7 +395,7 @@ Shader "LcL/ToonFace"
                     float ambient = lerp(1,_ES_CharacterAmbientBrightness,saturate(_ES_CharacterAmbientLightOn));
                     color *= lerp(fill*ambient, sun*_ES_CharacterMainLightBrightness,.28+.54*key);
                     color *= lerp(.91,1,atten);
-                    return half4(color,1);
+                    return half4(WetSkin(color,water),1);
                 }
                 float faceShadow = GetFaceShadow(input.faceShadowUV, _FaceMapRotateOffset, _FaceMapSoftness);
 
@@ -570,7 +580,7 @@ Shader "LcL/ToonFace"
                 float2 screenUV = input.positionCS.xy / _ScaledScreenParams.xy;
                 float3 rimColor = ApplyRimLight(attenColor, screenUV, V, N, NdotV, input.positionCS.z, atten);
                 finalColor.xyz += rimColor;
-                return float4(finalColor.xyz, 1);
+                return float4(WetSkin(finalColor.xyz,water),1);
             }
             ENDHLSL
         }

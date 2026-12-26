@@ -172,6 +172,41 @@ public static class WardrobeBake
         return Save(tile,Folder+"LaceBorder.asset");
     }
 
+    // One lookup for both the net silhouette and its tangent-space normal.
+    // The two diagonal strands alternate over/under at successive crossings.
+    // Premultiply the signed components by coverage so mip levels average
+    // towards a flat normal, even where the yarn is narrower than a pixel.
+    static Color32 NetThread(float x, float y)
+    {
+        const float radius = .030f;
+        float a = Period(x+y), b = Period(x-y);
+        float ca = Line(a,radius), cb = Line(b,radius);
+        float mask = Mathf.Max(ca,cb);
+        if (mask <= 0) return new Color32(0,128,128,255);
+
+        // x is integer at one crossing, half-integer at the next.
+        bool aOnTop = Mathf.Abs(Period(x)) < .25f;
+        float over = aOnTop ? a : b;
+        float under = aOnTop ? b : a;
+        float top = aOnTop ? ca : cb;
+        float along = Mathf.Clamp(under/(radius*2.8f),-1,1);
+        float bridge = 1-along*along;
+        float rise = .38f*along*bridge;
+        float across = Mathf.Clamp(over/radius,-1,1);
+        float lower = Mathf.Clamp(under/radius,-1,1);
+        float p = top*across;
+        float q = Mathf.Lerp(lower,rise,top);
+        float u = (p+q)*.70710678f;
+        float v = (p-q)*(aOnTop ? .70710678f : -.70710678f);
+        float occlusion = (1-top)*Mathf.Clamp01(2.6f-Mathf.Abs(over)/radius);
+        byte Enc(float value) => (byte)Mathf.RoundToInt(128 + 127*mask*Mathf.Clamp(value,-1,1));
+        return new Color32((byte)Mathf.RoundToInt(255*mask),Enc(u),Enc(v),
+                           (byte)Mathf.RoundToInt(255*(1-.46f*occlusion)));
+    }
+
+    [MenuItem("Tools/Stockings/Bake net yarn normals")]
+    public static void BakeNet() => Tile("MeshKnit", KnitPattern.Net);
+
     static Texture2D Tile(string name, KnitPattern type)
     {
         const int size = 512;
@@ -187,11 +222,14 @@ public static class WardrobeBake
             for (int i = 0; i < size; i++)
             {
                 float x = (i + .5f) / size, y = (j + .5f) / size;
+                if (type == KnitPattern.Net)
+                {
+                    pixels[j * size + i] = NetThread(x,y);
+                    continue;
+                }
                 float d = Mathf.Min(Mathf.Abs(Period(x + y)), Mathf.Abs(Period(x - y)));
                 float v;
-                if (type == KnitPattern.Net)
-                    v = Line(d, .030f);
-                else if (type == KnitPattern.Diamond)
+                if (type == KnitPattern.Diamond)
                 {
                     float alternate = Mathf.Repeat(Mathf.Floor(2*(x+y))+Mathf.Floor(2*(x-y)),2);
                     float twill = Line(Period((x+(alternate*2-1)*y)*38),.22f);

@@ -165,7 +165,26 @@ public static class AtelierViewerSmoke
                 int count=0;
                 foreach(Transform child in scroll.content)if(child.gameObject.activeSelf)count++;
                 if(count!=6)throw new Exception("Unexpected filter count "+count);
+                var card = scroll.content.GetComponentInChildren<Button>();
+                var check = card.transform.Find("Selected").gameObject;
+                var sheet = (RectTransform)root.Find("Styles");
+                var gloss = sheet.Find("Sheen").GetComponent<Slider>();
+                var label = sheet.Find("Gloss").gameObject;
+                card.onClick.Invoke();
+                if (!check.activeSelf || !gloss.interactable) throw new Exception("Style did not activate");
+                var value = gloss.value;
                 root.Find("Styles/全部").GetComponent<Button>().onClick.Invoke();
+                var expanded = sheet.rect.height;
+                var listPosition = scroll.content.anchoredPosition;
+                card.onClick.Invoke();
+                if (check.activeSelf || gloss.interactable || label.activeSelf || gloss.gameObject.activeSelf)
+                    throw new Exception("Repeated click did not clear style and hide gloss");
+                if (sheet.rect.height >= expanded || scroll.content.anchoredPosition != listPosition)
+                    throw new Exception("Collapsing the footer must shrink the panel without moving the list");
+                card.onClick.Invoke();
+                if (!check.activeSelf || !gloss.interactable || !label.activeSelf || !gloss.gameObject.activeSelf ||
+                    !Mathf.Approximately(value,gloss.value) || !Mathf.Approximately(sheet.rect.height,expanded))
+                    throw new Exception("Style or gloss did not restore");
             }
             Debug.Log("ATELIER "+stage+" "+page+" "+Screen.width+"x"+Screen.height);
             Capture(view,canvas,stage);
